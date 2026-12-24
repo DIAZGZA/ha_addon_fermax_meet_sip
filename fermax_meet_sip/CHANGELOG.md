@@ -1,5 +1,12 @@
 # Cambios
 
+## 0.4.0 — Motor de llamada (fase A)
+- **Llamar**: el botón de cada contacto inicia una **llamada SIP saliente** a la placa/usuario (INVITE con SDP de audio G.711 + vídeo H.264 sobre SRTP; autenticación digest con tu HA1).
+- **Pantalla de llamada** en el panel: estado (Llamando / Sonando / En llamada), **teclado DTMF** y **Colgar**.
+- **Abrir puerta**: confirmado por la app — es DTMF dentro de la llamada (`UnlockHomeRequest.type = DTMF`, `relay = MAIN/SECONDARY`). Al pulsar Abrir/Llamar se inicia la llamada; cuando la placa contesta, usa el teclado DTMF para abrir. (Falta descubrir el dígito exacto de tu placa; para eso está el teclado.)
+- **Captura del SDP de la placa**: cuando contesta, se registra en el log su SDP (códecs, IP de media, si usa SRTP). Es la base para mostrar el vídeo.
+- *Pendiente v0.4.1:* mostrar el **vídeo H.264** de la placa en el panel (puente a WebRTC/go2rtc) y **audio bidireccional**. Por ahora la llamada es de señalización (suena, contesta, DTMF); aún no se ve/oye el media.
+
 ## 0.3.3
 - **Abrir puerta**: confirmado que NO es un REST bajo `/home` (chocaba con `/home/{id}`) ni una pantalla Flutter (`/open-door`, `/call` son rutas de pantalla). El abrir-puerta cuelga del **API de call**; ahora se prueban rutas acotadas bajo `/meetme-home/api/v1/call/` (open-door, opendoor, door, unlock) en una sola pulsación.
 - Panel: la fila de cada contacto muestra solo **Llamar** y **Abrir puerta** (placas). Mute/Vídeo/Colgar pasan a la pantalla de llamada (v0.4).

@@ -20,6 +20,7 @@ Opciones (de /data/options.json):
 """
 
 import asyncio
+import base64
 import hashlib
 import json
 import os
@@ -153,10 +154,14 @@ STATE = {
     "discovery": {},  # estructura (sin secretos) de la respuesta de la nube
     "contacts": [],   # contactos (placas/usuarios) para llamar/abrir
     "ringing": None,  # llamada entrante en curso (para el aviso del panel)
+    "outcall": None,  # llamada SALIENTE en curso (Llamar/Abrir puerta)
 }
 
 # configuración de nube para acciones del panel (abrir puerta, etc.)
 CLOUD = {"ready": False}
+
+# cuentas SIP activas por nombre (para lanzar llamadas desde el panel)
+ACCOUNTS = {}
 
 
 def log(level, msg, want="info"):
@@ -210,6 +215,8 @@ class SipAccount:
         self.reader = None
         self.writer = None
         self.udp_transport = None
+        self.out = None            # llamada saliente activa (dict de diálogo)
+        ACCOUNTS[self.name] = self
         self._state("INICIANDO", "")
 
     def _state(self, status, detail):
@@ -352,7 +359,7 @@ class SipAccount:
                 return
             start, headers, body = parse_message(msg)
             if start.startswith("SIP/2.0"):
-                log("debug", f"[{self.name}] <= {start}")
+                await self._on_response(start, headers, body)
             else:
                 await self.handle_request(start, headers, body, msg)
 
@@ -399,6 +406,10 @@ class SipAccount:
         if method in ("CANCEL", "BYE"):
             await self._respond(start, headers, 200, "OK")
             STATE["ringing"] = None      # se acabó la llamada entrante
+            # ¿es el BYE/CANCEL de nuestra llamada SALIENTE?
+            cid = get_header(headers, "Call-ID") or ""
+            if self.out and cid == self.out.get("call_id"):
+                self._cleanup_out("finalizado por el otro extremo")
             if method == "BYE":
                 log("info", f"[{self.name}] llamada finalizada (BYE)")
             return
@@ -537,6 +548,203 @@ class SipAccount:
             log("warn", f"[{self.name}] re-registro falló: {e}")
             return False
 
+    # ----- llamadas salientes (Llamar / Abrir puerta por DTMF / Colgar) -----
+    ACTIVE_STATES = ("calling", "sonando", "progreso", "en curso")
+
+    def _rtp_sockets(self):
+        aud = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        vid = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        aud.bind((self.local_ip, 0))
+        vid.bind((self.local_ip, 0))
+        aud.setblocking(False)
+        vid.setblocking(False)
+        return aud, vid
+
+    def _sdp_offer(self, aport, vport, akey, vkey):
+        ip = self.local_ip
+        sess = int(time.time())
+        return "\r\n".join([
+            "v=0", f"o=- {sess} {sess} IN IP4 {ip}", "s=MeetMe",
+            f"c=IN IP4 {ip}", "t=0 0",
+            f"m=audio {aport} RTP/SAVP 8 0 101",
+            "a=rtpmap:8 PCMA/8000", "a=rtpmap:0 PCMU/8000",
+            "a=rtpmap:101 telephone-event/8000", "a=fmtp:101 0-15",
+            f"a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:{akey}", "a=sendrecv",
+            f"m=video {vport} RTP/SAVP 102",
+            "a=rtpmap:102 H264/90000",
+            "a=fmtp:102 profile-level-id=42801F;packetization-mode=1",
+            f"a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:{vkey}", "a=recvonly", "",
+        ])
+
+    def _build_invite(self, auth=None):
+        o = self.out
+        headers = [
+            ("Via", self.via(o["branch"])), ("Max-Forwards", "70"),
+            ("From", f"<{self.aor}>;tag={o['from_tag']}"),
+            ("To", f"<{o['ruri']}>"), ("Call-ID", o["call_id"]),
+            ("CSeq", f"{o['cseq']} INVITE"), ("Contact", self.contact()),
+            ("Content-Type", "application/sdp"), ("User-Agent", UA),
+        ]
+        if auth:
+            headers.append(auth)
+        return build_request("INVITE", o["ruri"], headers, o["invite_sdp"])
+
+    def _build_ack(self):
+        o = self.out
+        headers = [
+            ("Via", self.via("z9hG4bK" + rand_token(12))), ("Max-Forwards", "70"),
+            ("From", f"<{self.aor}>;tag={o['from_tag']}"),
+            ("To", o["to"] or f"<{o['ruri']}>"), ("Call-ID", o["call_id"]),
+            ("CSeq", f"{o['cseq']} ACK"), ("User-Agent", UA),
+        ]
+        return build_request("ACK", o["remote_target"], headers)
+
+    async def place_call(self, target):
+        if self.out and self.out.get("state") in self.ACTIVE_STATES:
+            return False, "ya hay una llamada en curso"
+        if not self.writer and not self.udp_transport:
+            return False, "cuenta no conectada"
+        aud, vid = self._rtp_sockets()
+        akey = base64.b64encode(os.urandom(30)).decode()
+        vkey = base64.b64encode(os.urandom(30)).decode()
+        self.cseq += 1
+        self.out = {
+            "call_id": f"{rand_token(16)}@fermax-meet-sip",
+            "from_tag": rand_token(8), "cseq": self.cseq,
+            "branch": "z9hG4bK" + rand_token(12),
+            "ruri": f"sip:{target}@{self.domain}", "target": target,
+            "state": "calling", "to": None, "auth_tried": False,
+            "aud": aud, "vid": vid, "started": now_iso(),
+            "invite_sdp": self._sdp_offer(aud.getsockname()[1],
+                                          vid.getsockname()[1], akey, vkey),
+        }
+        self.out["remote_target"] = self.out["ruri"]
+        await self._send(self._build_invite())
+        log("info", f"[{self.name}] -> INVITE a {target}")
+        self._update_outcall()
+        return True, "llamando"
+
+    async def send_dtmf(self, digit):
+        o = self.out
+        if not o or o.get("state") != "en curso":
+            return False, "no hay llamada contestada"
+        self.cseq += 1
+        body = f"Signal={digit}\r\nDuration=250\r\n"
+        headers = [
+            ("Via", self.via("z9hG4bK" + rand_token(12))), ("Max-Forwards", "70"),
+            ("From", f"<{self.aor}>;tag={o['from_tag']}"),
+            ("To", o["to"] or f"<{o['ruri']}>"), ("Call-ID", o["call_id"]),
+            ("CSeq", f"{self.cseq} INFO"), ("Contact", self.contact()),
+            ("Content-Type", "application/dtmf-relay"), ("User-Agent", UA),
+        ]
+        await self._send(build_request("INFO", o["remote_target"], headers, body))
+        log("info", f"[{self.name}] -> INFO DTMF '{digit}'")
+        return True, f"DTMF '{digit}' enviado"
+
+    async def hangup(self):
+        o = self.out
+        if not o:
+            return False, "no hay llamada"
+        st = o.get("state")
+        if st == "en curso":
+            self.cseq += 1
+            headers = [
+                ("Via", self.via("z9hG4bK" + rand_token(12))), ("Max-Forwards", "70"),
+                ("From", f"<{self.aor}>;tag={o['from_tag']}"),
+                ("To", o["to"] or f"<{o['ruri']}>"), ("Call-ID", o["call_id"]),
+                ("CSeq", f"{self.cseq} BYE"), ("User-Agent", UA),
+            ]
+            await self._send(build_request("BYE", o["remote_target"], headers))
+            log("info", f"[{self.name}] -> BYE")
+        elif st in ("calling", "sonando", "progreso"):
+            headers = [
+                ("Via", self.via(o["branch"])), ("Max-Forwards", "70"),
+                ("From", f"<{self.aor}>;tag={o['from_tag']}"),
+                ("To", f"<{o['ruri']}>"), ("Call-ID", o["call_id"]),
+                ("CSeq", f"{o['cseq']} CANCEL"), ("User-Agent", UA),
+            ]
+            await self._send(build_request("CANCEL", o["ruri"], headers))
+            log("info", f"[{self.name}] -> CANCEL")
+        self._cleanup_out("finalizado")
+        return True, "colgado"
+
+    def _cleanup_out(self, state="finalizado"):
+        o = self.out
+        if not o:
+            return
+        for k in ("aud", "vid"):
+            try:
+                o[k].close()
+            except Exception:
+                pass
+        o["state"] = state
+        self._update_outcall()
+
+    def _update_outcall(self):
+        o = self.out
+        STATE["outcall"] = None if not o else {
+            "account": self.name, "target": o.get("target"),
+            "state": o.get("state"), "started": o.get("started"),
+            "answer_sdp": o.get("answer_sdp", ""),
+        }
+
+    def _log_answer_sdp(self):
+        sdp = (self.out or {}).get("answer_sdp") or ""
+        media = [ln for ln in sdp.splitlines()
+                 if ln.startswith(("m=", "c=")) or "rtpmap" in ln]
+        log("info", f"[{self.name}] SDP placa: {' | '.join(media)[:200]} "
+                    f"(srtp={'crypto' in sdp})")
+
+    async def _on_response(self, start, headers, body):
+        o = self.out
+        cid = get_header(headers, "Call-ID") or ""
+        cseq = get_header(headers, "CSeq") or ""
+        if not o or cid != o.get("call_id"):
+            log("debug", f"[{self.name}] <= {start}")
+            return
+        try:
+            code = int(start.split()[1])
+        except Exception:
+            return
+        if "INVITE" not in cseq:
+            return
+        if code in (401, 407) and not o["auth_tried"]:
+            hdr = "WWW-Authenticate" if code == 401 else "Proxy-Authenticate"
+            an = "Authorization" if code == 401 else "Proxy-Authorization"
+            chal = get_header(headers, hdr)
+            if chal:
+                auth = self._auth_for(parse_auth_header(chal), "INVITE", o["ruri"], an)
+                o["auth_tried"] = True
+                self.cseq += 1
+                o["cseq"] = self.cseq
+                o["branch"] = "z9hG4bK" + rand_token(12)
+                await self._send(self._build_invite(auth))
+                log("debug", f"[{self.name}] -> INVITE (auth)")
+            return
+        to = get_header(headers, "To") or ""
+        if ";tag=" in to:
+            o["to"] = to
+        if body and "m=" in body:
+            o["answer_sdp"] = body[:1500]
+        if 100 <= code < 200:
+            o["state"] = "sonando" if code == 180 else "progreso"
+            self._update_outcall()
+            return
+        if 200 <= code < 300:
+            ct = get_header(headers, "Contact") or ""
+            p = ct.find("sip:")
+            if p >= 0:
+                end = ct.find(">", p)
+                o["remote_target"] = ct[p:end] if end > 0 else ct[p:].strip()
+            await self._send(self._build_ack())
+            o["state"] = "en curso"
+            log("info", f"[{self.name}] llamada CONTESTADA por {o['target']}")
+            self._log_answer_sdp()
+            self._update_outcall()
+            return
+        log("warn", f"[{self.name}] llamada rechazada: {start}")
+        self._cleanup_out(f"fallo {code}")
+
     async def _close(self):
         try:
             if self.writer:
@@ -631,7 +839,30 @@ PANEL = """<!doctype html><html lang=es><head><meta charset=utf-8>
  .rbtn{border:0;border-radius:40px;padding:12px 22px;font-size:15px;font-weight:700;cursor:pointer;color:#fff}
  .rbtn.ans{background:#16a34a}.rbtn.ans:hover{background:#22c55e}
  .rbtn.rej{background:#dc2626}.rbtn.rej:hover{background:#ef4444}
+ #callui{display:none;position:fixed;inset:0;background:rgba(2,6,23,.92);z-index:49;
+   align-items:center;justify-content:center}
+ #callui.on{display:flex}
+ .keys{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:16px 0}
+ .key{background:#334155;color:#e2e8f0;border:0;border-radius:10px;padding:14px 0;font-size:18px;font-weight:700;cursor:pointer}
+ .key:hover{background:#475569}
+ .cstate{color:#93c5fd;font-size:14px;margin-bottom:4px}
+ .hint{color:#94a3b8;font-size:12px;margin-top:6px}
 </style></head><body>
+<div id=callui><div class=rbox>
+ <div class=ic>📹</div>
+ <h2 id=ctitle>Llamada</h2>
+ <div class=cstate id=cstate></div>
+ <div id=ckeys style=display:none>
+  <div class=hint>Para abrir la puerta, prueba el código DTMF de tu placa:</div>
+  <div class=keys>
+   <button class=key onclick="dtmf('1')">1</button><button class=key onclick="dtmf('2')">2</button><button class=key onclick="dtmf('3')">3</button>
+   <button class=key onclick="dtmf('4')">4</button><button class=key onclick="dtmf('5')">5</button><button class=key onclick="dtmf('6')">6</button>
+   <button class=key onclick="dtmf('7')">7</button><button class=key onclick="dtmf('8')">8</button><button class=key onclick="dtmf('9')">9</button>
+   <button class=key onclick="dtmf('*')">*</button><button class=key onclick="dtmf('0')">0</button><button class=key onclick="dtmf('#')">#</button>
+  </div>
+ </div>
+ <div class=rbtns><button class="rbtn rej" onclick="hangcall()">Colgar</button></div>
+</div></div>
 <div id=ring><div class=rbox>
  <div class=ic>📞</div>
  <h2 id=rtitle>Llamada entrante</h2>
@@ -673,18 +904,28 @@ async function loadContacts(){
  var btns=box.querySelectorAll('[data-a]');
  for(var k=0;k<btns.length;k++){btns[k].onclick=function(){act(this)}}
 }
+async function startCall(cid){
+ try{const r=await fetch('call',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contact_id:cid})});
+  const d=await r.json();if(!d.ok)alert('No se pudo llamar: '+(d.error||d.msg||''));
+ }catch(e){alert('Error de red al llamar')}
+}
+async function hangcall(){try{await fetch('hangup',{method:'POST'})}catch(e){}}
+async function dtmf(dg){try{const r=await fetch('dtmf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({digit:dg})});const d=await r.json();if(!d.ok)alert(d.error||d.msg||'')}catch(e){}}
 async function act(btn){
  var c=CONTS[+btn.dataset.i],a=btn.dataset.a;
- if(a=='open'){
-  var o=btn.textContent;btn.disabled=true;btn.textContent='…';
-  try{const r=await fetch('open',{method:'POST',headers:{'Content-Type':'application/json'},
-       body:JSON.stringify({home_id:c.home_id,contact_id:c.contact_id})});
-   const d=await r.json();btn.textContent=d.ok?'✓ Abierta':('✗ '+(d.status||'err'));
-  }catch(e){btn.textContent='✗ red'}
-  setTimeout(function(){btn.textContent=o;btn.disabled=false},2500);
- }else{
-  alert('Llamar (y en la llamada: mute, vídeo, abrir, colgar) llega en la v0.4 (motor de media).');
- }
+ // llamar y abrir arrancan una llamada: abrir = en la llamada enviar el DTMF de la placa
+ await startCall(c.contact_id);
+}
+function showCall(oc){
+ var box=document.getElementById('callui');
+ var active=oc&&['calling','sonando','progreso','en curso'].indexOf(oc.state)>=0;
+ if(active){
+  document.getElementById('ctitle').textContent='Llamada: '+esc(oc.target||'');
+  var map={calling:'Llamando…',sonando:'Sonando…','progreso':'Conectando…','en curso':'En llamada (contestada)'};
+  document.getElementById('cstate').textContent=map[oc.state]||oc.state;
+  document.getElementById('ckeys').style.display=(oc.state=='en curso')?'block':'none';
+  box.classList.add('on');
+ }else{box.classList.remove('on')}
 }
 
 // ---- aviso de llamada entrante ----
@@ -715,6 +956,7 @@ async function tick(){
    ` <small>[audio:${c.has_audio?'sí':'no'} vídeo:${c.has_video?'sí':'no'}]</small></div>`).join('')
    :'<small>ninguna todavía</small>');
   showRing(d.ringing);
+  showCall(d.outcall);
   document.getElementById('disc').textContent=d.discovery&&Object.keys(d.discovery).length?JSON.stringify(d.discovery,null,1):'—';
   document.getElementById('log').textContent=d.log.slice(0,80).join('\\n');
  }catch(e){}
@@ -764,6 +1006,63 @@ async def start_panel():
         STATE["ringing"] = None
         return web.json_response({"ok": True})
 
+    def _contact_by_id(cid):
+        for c in STATE.get("contacts", []):
+            if str(c.get("contact_id")) == str(cid):
+                return c
+        return None
+
+    def _account_for(contact):
+        if contact:
+            a = ACCOUNTS.get(contact.get("home_tag"))
+            if a:
+                return a
+        return next(iter(ACCOUNTS.values()), None)
+
+    def _active_account():
+        for a in ACCOUNTS.values():
+            if a.out and a.out.get("state") in SipAccount.ACTIVE_STATES:
+                return a
+        return next(iter(ACCOUNTS.values()), None)
+
+    async def call_route(request):
+        try:
+            data = await request.json()
+        except Exception:
+            data = {}
+        c = _contact_by_id(data.get("contact_id"))
+        if not c:
+            return web.json_response({"ok": False, "error": "contacto no encontrado"}, status=404)
+        acc = _account_for(c)
+        if not acc:
+            return web.json_response({"ok": False, "error": "sin cuenta SIP"}, status=400)
+        ok, msg = await acc.place_call(c.get("license"))
+        return web.json_response({"ok": ok, "msg": msg})
+
+    async def hangup_route(_):
+        acc = _active_account()
+        if not acc:
+            return web.json_response({"ok": False, "error": "sin cuenta"}, status=400)
+        ok, msg = await acc.hangup()
+        return web.json_response({"ok": ok, "msg": msg})
+
+    async def dtmf_route(request):
+        try:
+            data = await request.json()
+        except Exception:
+            data = {}
+        digit = str(data.get("digit", "")).strip()
+        if not digit:
+            return web.json_response({"ok": False, "error": "falta digit"}, status=400)
+        acc = _active_account()
+        if not acc:
+            return web.json_response({"ok": False, "error": "sin llamada"}, status=400)
+        ok, msg = await acc.send_dtmf(digit)
+        return web.json_response({"ok": ok, "msg": msg})
+
+    app.router.add_post("/call", call_route)
+    app.router.add_post("/hangup", hangup_route)
+    app.router.add_post("/dtmf", dtmf_route)
     app.router.add_get("/", index)
     app.router.add_get("/status", status)
     app.router.add_get("/contacts", contacts)
