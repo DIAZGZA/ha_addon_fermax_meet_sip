@@ -1,0 +1,621 @@
+#!/usr/bin/env python3
+"""
+Fermax MEET SIP – Sonda de registro (v0.1).
+
+Se registra como cliente SIP en el servidor de Fermax (sip.fermax.com) con las
+credenciales que se le indiquen, por UDP (5060) o TLS/TCP (4443). NO negocia
+media todavía: ante una llamada entrante (INVITE) la registra, dispara un evento
+en Home Assistant y, por defecto, responde "no disponible" (modo observe) para no
+interferir con la llamada real al móvil/monitor.
+
+Objetivo de esta fase: confirmar empíricamente si un cliente SIP estándar puede
+registrarse en la nube de Fermax y recibir las llamadas del videoportero.
+
+Opciones (de /data/options.json):
+  accounts: lista de { name, server, port, transport(udp|tls), sip_user, sip_pass, auth_user? }
+  answer_mode: "observe" (default, responde 480) | "ring" (responde 180 y deja sonar)
+  register_expires: segundos (default 300)
+  verify_tls: bool (default false; el certificado de Fermax puede no validar en todos los entornos)
+  log_level: info | debug
+"""
+
+import asyncio
+import hashlib
+import json
+import os
+import random
+import socket
+import ssl
+import string
+import time
+from datetime import datetime, timezone
+
+try:
+    from aiohttp import web
+except Exception:  # pragma: no cover
+    web = None
+
+OPTIONS_PATH = "/data/options.json"
+SUPERVISOR_TOKEN = os.environ.get("SUPERVISOR_TOKEN", "")
+HA_API = "http://supervisor/core/api"
+
+UA = "FermaxMeetSIP/0.1 (HomeAssistant)"
+
+
+def now_iso():
+    return datetime.now(timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def rand_token(n=10):
+    return "".join(random.choices(string.ascii_lowercase + string.digits, k=n))
+
+
+def load_options():
+    if os.path.exists(OPTIONS_PATH):
+        with open(OPTIONS_PATH, encoding="utf-8") as f:
+            return json.load(f)
+    return {}
+
+
+# ---------------------------------------------------------------------------
+# Digest auth (RFC 2617), soporta qop=auth
+# ---------------------------------------------------------------------------
+def _md5(s):
+    return hashlib.md5(s.encode("utf-8")).hexdigest()
+
+
+def digest_response(user, password, realm, nonce, method, uri, qop=None,
+                    nc=None, cnonce=None, algorithm="MD5"):
+    ha1 = _md5(f"{user}:{realm}:{password}")
+    ha2 = _md5(f"{method}:{uri}")
+    if qop in ("auth", "auth-int"):
+        return _md5(f"{ha1}:{nonce}:{nc}:{cnonce}:{qop}:{ha2}")
+    return _md5(f"{ha1}:{nonce}:{ha2}")
+
+
+def parse_auth_header(value):
+    """Parsea un header WWW-Authenticate / Proxy-Authenticate 'Digest ...'."""
+    out = {}
+    value = value.strip()
+    if value.lower().startswith("digest"):
+        value = value[6:].strip()
+    # separa por comas respetando comillas
+    parts, buf, inq = [], "", False
+    for ch in value:
+        if ch == '"':
+            inq = not inq
+            buf += ch
+        elif ch == "," and not inq:
+            parts.append(buf)
+            buf = ""
+        else:
+            buf += ch
+    if buf:
+        parts.append(buf)
+    for p in parts:
+        if "=" in p:
+            k, v = p.split("=", 1)
+            out[k.strip().lower()] = v.strip().strip('"')
+    return out
+
+
+# ---------------------------------------------------------------------------
+# SIP message helpers
+# ---------------------------------------------------------------------------
+def build_request(method, ruri, headers, body=""):
+    lines = [f"{method} {ruri} SIP/2.0"]
+    for k, v in headers:
+        lines.append(f"{k}: {v}")
+    lines.append(f"Content-Length: {len(body.encode('utf-8'))}")
+    lines.append("")
+    lines.append(body)
+    return "\r\n".join(lines)
+
+
+def parse_message(data):
+    """Devuelve (start_line, headers(list of (k,v)), body)."""
+    head, _, body = data.partition("\r\n\r\n")
+    lines = head.split("\r\n")
+    start = lines[0]
+    headers = []
+    for ln in lines[1:]:
+        if ":" in ln:
+            k, v = ln.split(":", 1)
+            headers.append((k.strip(), v.strip()))
+    return start, headers, body
+
+
+def get_header(headers, name):
+    name = name.lower()
+    for k, v in headers:
+        if k.lower() == name:
+            return v
+    return None
+
+
+def get_all(headers, name):
+    name = name.lower()
+    return [v for k, v in headers if k.lower() == name]
+
+
+# ---------------------------------------------------------------------------
+# Estado compartido para el panel
+# ---------------------------------------------------------------------------
+STATE = {
+    "started": now_iso(),
+    "accounts": {},   # name -> dict(status, detail, contact, last_register, expires)
+    "calls": [],      # lista de llamadas recibidas (más reciente primero)
+    "log": [],        # líneas de log recientes
+}
+
+
+def log(level, msg, want="info"):
+    line = f"{now_iso()} [{level.upper()}] {msg}"
+    print(line, flush=True)
+    STATE["log"].insert(0, line)
+    del STATE["log"][300:]
+
+
+async def ha_fire_event(event_type, data):
+    if not SUPERVISOR_TOKEN or web is None:
+        return
+    try:
+        import aiohttp
+        url = f"{HA_API}/events/{event_type}"
+        headers = {"Authorization": f"Bearer {SUPERVISOR_TOKEN}",
+                   "Content-Type": "application/json"}
+        async with aiohttp.ClientSession() as s:
+            async with s.post(url, headers=headers, json=data, timeout=10) as r:
+                await r.read()
+    except Exception as e:  # pragma: no cover
+        log("warn", f"No se pudo disparar evento HA: {e}")
+
+
+# ---------------------------------------------------------------------------
+# Cuenta SIP (una conexión / registro)
+# ---------------------------------------------------------------------------
+class SipAccount:
+    def __init__(self, cfg, answer_mode, expires, verify_tls):
+        self.name = cfg.get("name") or cfg.get("sip_user") or "cuenta"
+        self.server = cfg.get("server", "sip.fermax.com").strip()
+        self.port = int(cfg.get("port", 5060))
+        self.transport = cfg.get("transport", "udp").lower()
+        self.user = str(cfg.get("sip_user", "")).strip()
+        self.password = str(cfg.get("sip_pass", ""))
+        self.auth_user = str(cfg.get("auth_user") or self.user).strip()
+        self.answer_mode = answer_mode
+        self.expires = int(expires)
+        self.verify_tls = verify_tls
+
+        self.domain = self.server
+        self.call_id = f"{rand_token(16)}@fermax-meet-sip"
+        self.from_tag = rand_token(8)
+        self.cseq = 0
+        self.local_ip = "0.0.0.0"
+        self.local_port = 0
+        self.reader = None
+        self.writer = None
+        self.udp_transport = None
+        self._state("INICIANDO", "")
+
+    def _state(self, status, detail):
+        STATE["accounts"][self.name] = {
+            "status": status, "detail": detail,
+            "server": f"{self.server}:{self.port}/{self.transport}",
+            "user": self.user,
+            "updated": now_iso(),
+        }
+
+    @property
+    def aor(self):
+        return f"sip:{self.user}@{self.domain}"
+
+    def contact(self):
+        scheme = "sip"
+        tp = ";transport=tls" if self.transport == "tls" else ""
+        return f"<{scheme}:{self.user}@{self.local_ip}:{self.local_port}{tp}>"
+
+    def via(self, branch):
+        tp = "TLS" if self.transport == "tls" else "UDP"
+        return f"SIP/2.0/{tp} {self.local_ip}:{self.local_port};branch={branch};rport"
+
+    # ----- envío según transporte -----
+    async def _send(self, data):
+        raw = data.encode("utf-8")
+        if self.transport in ("tls", "tcp"):
+            self.writer.write(raw)
+            await self.writer.drain()
+        else:
+            self.udp_transport.sendto(raw, (self._server_ip, self.port))
+
+    def _build_register(self, auth_hdr=None, challenge=None):
+        self.cseq += 1
+        branch = "z9hG4bK" + rand_token(12)
+        headers = [
+            ("Via", self.via(branch)),
+            ("Max-Forwards", "70"),
+            ("From", f"<{self.aor}>;tag={self.from_tag}"),
+            ("To", f"<{self.aor}>"),
+            ("Call-ID", self.call_id),
+            ("CSeq", f"{self.cseq} REGISTER"),
+            ("Contact", self.contact()),
+            ("Expires", str(self.expires)),
+            ("User-Agent", UA),
+        ]
+        if auth_hdr:
+            headers.append((auth_hdr[0], auth_hdr[1]))
+        return build_request("REGISTER", f"sip:{self.domain}", headers)
+
+    def _auth_for(self, challenge, method, uri, header_name):
+        qop = challenge.get("qop")
+        nonce = challenge.get("nonce", "")
+        realm = challenge.get("realm", "")
+        if qop:
+            qop = qop.split(",")[0].strip()
+            nc = "00000001"
+            cnonce = rand_token(16)
+            resp = digest_response(self.auth_user, self.password, realm, nonce,
+                                   method, uri, qop=qop, nc=nc, cnonce=cnonce)
+            val = (f'Digest username="{self.auth_user}", realm="{realm}", '
+                   f'nonce="{nonce}", uri="{uri}", response="{resp}", '
+                   f'qop={qop}, nc={nc}, cnonce="{cnonce}", algorithm=MD5')
+        else:
+            resp = digest_response(self.auth_user, self.password, realm, nonce,
+                                   method, uri)
+            val = (f'Digest username="{self.auth_user}", realm="{realm}", '
+                   f'nonce="{nonce}", uri="{uri}", response="{resp}", algorithm=MD5')
+        opaque = challenge.get("opaque")
+        if opaque:
+            val += f', opaque="{opaque}"'
+        return (header_name, val)
+
+    # ----- registro -----
+    async def _do_register(self):
+        reg = self._build_register()
+        log("debug", f"[{self.name}] -> REGISTER")
+        await self._send(reg)
+        start, headers, body = await self._recv_response(expect="REGISTER")
+        if start is None:
+            return False
+        code = int(start.split()[1])
+        if code in (401, 407):
+            hdr_name = "WWW-Authenticate" if code == 401 else "Proxy-Authenticate"
+            auth_name = "Authorization" if code == 401 else "Proxy-Authorization"
+            chal_raw = get_header(headers, hdr_name)
+            if not chal_raw:
+                self._state("FALLO", f"{code} sin cabecera de reto")
+                return False
+            challenge = parse_auth_header(chal_raw)
+            auth = self._auth_for(challenge, "REGISTER", f"sip:{self.domain}", auth_name)
+            reg2 = self._build_register(auth_hdr=auth)
+            log("debug", f"[{self.name}] -> REGISTER (auth)")
+            await self._send(reg2)
+            start, headers, body = await self._recv_response(expect="REGISTER")
+            if start is None:
+                return False
+            code = int(start.split()[1])
+        if 200 <= code < 300:
+            self._state("REGISTRADO", f"OK ({code})")
+            log("info", f"[{self.name}] REGISTRADO en {self.server}:{self.port}/{self.transport}")
+            return True
+        self._state("FALLO", f"respuesta {code} {start.split(' ', 2)[-1]}")
+        log("warn", f"[{self.name}] registro rechazado: {start}")
+        return False
+
+    async def _recv_response(self, expect, timeout=12):
+        """Lee mensajes hasta encontrar una respuesta a nuestro método (ignora
+        requests entrantes delegándolos a handle_request)."""
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            msg = await self._read_message(timeout=deadline - time.time())
+            if msg is None:
+                return None, None, None
+            start, headers, body = parse_message(msg)
+            if start.startswith("SIP/2.0"):
+                cseq = get_header(headers, "CSeq") or ""
+                if expect in cseq or code_is_provisional(start):
+                    if code_is_provisional(start):
+                        continue  # 1xx, seguir esperando
+                    return start, headers, body
+            else:
+                # request entrante (p.ej. INVITE) durante el registro
+                await self.handle_request(start, headers, body, msg)
+        return None, None, None
+
+    # ----- bucle de lectura permanente -----
+    async def _read_loop(self):
+        while True:
+            msg = await self._read_message(timeout=None)
+            if msg is None:
+                log("warn", f"[{self.name}] conexión cerrada por el servidor")
+                return
+            start, headers, body = parse_message(msg)
+            if start.startswith("SIP/2.0"):
+                log("debug", f"[{self.name}] <= {start}")
+            else:
+                await self.handle_request(start, headers, body, msg)
+
+    # ----- manejo de requests entrantes -----
+    async def handle_request(self, start, headers, body, raw):
+        method = start.split()[0].upper()
+        if method == "OPTIONS":
+            await self._respond(start, headers, 200, "OK")
+            return
+        if method == "INVITE":
+            frm = get_header(headers, "From") or ""
+            call = {
+                "time": now_iso(),
+                "account": self.name,
+                "from": frm,
+                "to": get_header(headers, "To") or "",
+                "has_video": "m=video" in body,
+                "has_audio": "m=audio" in body,
+                "sdp": body[:1200],
+            }
+            STATE["calls"].insert(0, call)
+            del STATE["calls"][50:]
+            log("info", f"[{self.name}] *** LLAMADA ENTRANTE *** de {frm} "
+                        f"(audio={call['has_audio']} video={call['has_video']})")
+            await ha_fire_event("fermax_meet_call", {
+                "account": self.name, "from": frm,
+                "has_video": call["has_video"], "has_audio": call["has_audio"],
+            })
+            if self.answer_mode == "ring":
+                await self._respond(start, headers, 180, "Ringing")
+            else:
+                # observe: no interferir, responder "no disponible"
+                await self._respond(start, headers, 480, "Temporarily Unavailable")
+            return
+        if method in ("CANCEL", "BYE"):
+            await self._respond(start, headers, 200, "OK")
+            if method == "BYE":
+                log("info", f"[{self.name}] llamada finalizada (BYE)")
+            return
+        if method == "ACK":
+            return
+        await self._respond(start, headers, 200, "OK")
+
+    async def _respond(self, req_start, req_headers, code, reason):
+        via = get_all(req_headers, "Via")
+        to = get_header(req_headers, "To") or ""
+        if ";tag=" not in to and code >= 200:
+            to = to + f";tag={rand_token(8)}"
+        headers = []
+        for v in via:
+            headers.append(("Via", v))
+        headers += [
+            ("From", get_header(req_headers, "From") or ""),
+            ("To", to),
+            ("Call-ID", get_header(req_headers, "Call-ID") or ""),
+            ("CSeq", get_header(req_headers, "CSeq") or ""),
+            ("User-Agent", UA),
+        ]
+        resp = ["SIP/2.0 {} {}".format(code, reason)]
+        for k, v in headers:
+            resp.append(f"{k}: {v}")
+        resp.append("Content-Length: 0")
+        resp.append("")
+        resp.append("")
+        await self._send("\r\n".join(resp))
+
+    # ----- transporte: lectura de un mensaje completo -----
+    async def _read_message(self, timeout):
+        if self.transport in ("tls", "tcp"):
+            return await self._read_stream_message(timeout)
+        return await self._read_udp_message(timeout)
+
+    async def _read_stream_message(self, timeout):
+        try:
+            # cabeceras hasta \r\n\r\n
+            coro = self.reader.readuntil(b"\r\n\r\n")
+            head = await (asyncio.wait_for(coro, timeout) if timeout else coro)
+        except (asyncio.IncompleteReadError, asyncio.TimeoutError, ConnectionError):
+            return None
+        head_txt = head.decode("utf-8", "replace")
+        clen = 0
+        for ln in head_txt.split("\r\n"):
+            if ln.lower().startswith("content-length:"):
+                try:
+                    clen = int(ln.split(":", 1)[1].strip())
+                except ValueError:
+                    clen = 0
+        body = b""
+        if clen > 0:
+            try:
+                body = await asyncio.wait_for(self.reader.readexactly(clen), 10)
+            except Exception:
+                body = b""
+        return head_txt + body.decode("utf-8", "replace")
+
+    async def _read_udp_message(self, timeout):
+        try:
+            if timeout:
+                return await asyncio.wait_for(self._udp_queue.get(), timeout)
+            return await self._udp_queue.get()
+        except asyncio.TimeoutError:
+            return None
+
+    # ----- conexión -----
+    async def connect(self):
+        loop = asyncio.get_event_loop()
+        self._server_ip = socket.gethostbyname(self.server)
+        if self.transport in ("tls", "tcp"):
+            ssl_ctx = None
+            if self.transport == "tls":
+                ssl_ctx = ssl.create_default_context()
+                if not self.verify_tls:
+                    ssl_ctx.check_hostname = False
+                    ssl_ctx.verify_mode = ssl.CERT_NONE
+            self.reader, self.writer = await asyncio.open_connection(
+                self._server_ip, self.port, ssl=ssl_ctx,
+                server_hostname=self.server if self.transport == "tls" else None)
+            sock = self.writer.get_extra_info("socket")
+            self.local_ip, self.local_port = sock.getsockname()[:2]
+        else:
+            self._udp_queue = asyncio.Queue()
+            account = self
+
+            class _Proto(asyncio.DatagramProtocol):
+                def datagram_received(self, data, addr):
+                    account._udp_queue.put_nowait(data.decode("utf-8", "replace"))
+
+                def error_received(self, exc):
+                    log("warn", f"[{account.name}] UDP error: {exc}")
+
+            self.udp_transport, _ = await loop.create_datagram_endpoint(
+                _Proto, remote_addr=(self._server_ip, self.port))
+            sock = self.udp_transport.get_extra_info("socket")
+            self.local_ip, self.local_port = sock.getsockname()[:2]
+        log("info", f"[{self.name}] conectado {self.local_ip}:{self.local_port} "
+                    f"-> {self.server}:{self.port}/{self.transport}")
+
+    async def run(self):
+        backoff = 5
+        while True:
+            try:
+                self._state("CONECTANDO", "")
+                await self.connect()
+                if not await self._do_register():
+                    raise RuntimeError("registro fallido")
+                backoff = 5
+                # lanzar lectura permanente y re-registro periódico
+                reader_task = asyncio.ensure_future(self._read_loop())
+                while True:
+                    await asyncio.sleep(max(30, self.expires - 30))
+                    if reader_task.done():
+                        break
+                    ok = await self._reregister()
+                    if not ok:
+                        break
+                reader_task.cancel()
+            except Exception as e:
+                self._state("FALLO", str(e))
+                log("warn", f"[{self.name}] {e}; reintento en {backoff}s")
+            finally:
+                await self._close()
+            await asyncio.sleep(backoff)
+            backoff = min(backoff * 2, 120)
+
+    async def _reregister(self):
+        try:
+            reg = self._build_register()
+            await self._send(reg)
+            # el read_loop manejará respuestas; asumimos OK salvo cierre
+            return True
+        except Exception as e:
+            log("warn", f"[{self.name}] re-registro falló: {e}")
+            return False
+
+    async def _close(self):
+        try:
+            if self.writer:
+                self.writer.close()
+        except Exception:
+            pass
+        try:
+            if self.udp_transport:
+                self.udp_transport.close()
+        except Exception:
+            pass
+        self.reader = self.writer = self.udp_transport = None
+
+
+def code_is_provisional(start):
+    try:
+        return 100 <= int(start.split()[1]) < 200
+    except Exception:
+        return False
+
+
+# ---------------------------------------------------------------------------
+# Panel web (ingress)
+# ---------------------------------------------------------------------------
+PANEL = """<!doctype html><html lang=es><head><meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1">
+<title>Fermax MEET SIP</title>
+<style>
+ body{font-family:system-ui,sans-serif;margin:0;background:#0f172a;color:#e2e8f0}
+ header{padding:14px 18px;background:#020617;font-size:18px;font-weight:600}
+ .wrap{padding:16px;max-width:900px;margin:0 auto}
+ .card{background:#1e293b;border-radius:12px;padding:14px 16px;margin-bottom:14px}
+ .acc{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid #334155}
+ .acc:last-child{border-bottom:0}
+ .b{padding:3px 10px;border-radius:20px;font-size:12px;font-weight:700}
+ .ok{background:#065f46;color:#d1fae5}.bad{background:#7f1d1d;color:#fee2e2}
+ .mid{background:#78350f;color:#fef3c7}
+ .call{font-size:13px;padding:6px 0;border-bottom:1px solid #334155}
+ small{color:#94a3b8}
+ pre{white-space:pre-wrap;font-size:11px;color:#94a3b8;max-height:160px;overflow:auto}
+ h3{margin:4px 0 8px}
+</style></head><body>
+<header>🔔 Fermax MEET SIP — sonda de registro</header>
+<div class=wrap>
+ <div class=card><h3>Cuentas</h3><div id=accs>…</div></div>
+ <div class=card><h3>Llamadas recibidas</h3><div id=calls><small>ninguna todavía</small></div></div>
+ <div class=card><h3>Log</h3><pre id=log></pre></div>
+</div>
+<script>
+async function tick(){
+ try{const r=await fetch('status');const d=await r.json();
+  document.getElementById('accs').innerHTML=Object.entries(d.accounts).map(([n,a])=>{
+   let c=a.status=='REGISTRADO'?'ok':(a.status=='FALLO'?'bad':'mid');
+   return `<div class=acc><div><b>${n}</b><br><small>${a.server} · ${a.user||'—'}</small></div>`+
+          `<div style=text-align:right><span class="b ${c}">${a.status}</span><br><small>${a.detail||''}</small></div></div>`;
+  }).join('')||'<small>sin cuentas configuradas</small>';
+  document.getElementById('calls').innerHTML=(d.calls.length?d.calls.map(c=>
+   `<div class=call><b>${c.account}</b> · ${c.time}<br><small>${c.from}</small>`+
+   ` <small>[audio:${c.has_audio?'sí':'no'} vídeo:${c.has_video?'sí':'no'}]</small></div>`).join('')
+   :'<small>ninguna todavía</small>');
+  document.getElementById('log').textContent=d.log.slice(0,80).join('\\n');
+ }catch(e){}
+}
+tick();setInterval(tick,2000);
+</script></body></html>"""
+
+
+async def start_panel():
+    if web is None:
+        return
+    app = web.Application()
+
+    async def index(_):
+        return web.Response(text=PANEL, content_type="text/html")
+
+    async def status(_):
+        return web.json_response(STATE)
+
+    app.router.add_get("/", index)
+    app.router.add_get("/status", status)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "0.0.0.0", 8099)
+    await site.start()
+    log("info", "Panel en el puerto 8099 (ingress)")
+
+
+async def main():
+    opts = load_options()
+    answer_mode = opts.get("answer_mode", "observe")
+    expires = int(opts.get("register_expires", 300))
+    verify_tls = bool(opts.get("verify_tls", False))
+    accounts = opts.get("accounts", []) or []
+
+    log("info", f"Arranque Fermax MEET SIP; cuentas={len(accounts)} modo={answer_mode}")
+    await start_panel()
+
+    tasks = []
+    for cfg in accounts:
+        if not str(cfg.get("sip_user", "")).strip():
+            log("warn", f"Cuenta '{cfg.get('name','?')}' sin sip_user, se omite")
+            continue
+        acc = SipAccount(cfg, answer_mode, expires, verify_tls)
+        tasks.append(asyncio.ensure_future(acc.run()))
+
+    if not tasks:
+        log("warn", "No hay cuentas SIP válidas. Configura 'accounts' en el add-on.")
+    while True:
+        await asyncio.sleep(3600)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
