@@ -29,6 +29,7 @@ import ssl
 import string
 import time
 from datetime import datetime, timezone
+from urllib.parse import quote
 
 try:
     from aiohttp import web
@@ -206,14 +207,19 @@ class SipAccount:
             "updated": now_iso(),
         }
 
+    def _uri_user(self):
+        # Permite que el usuario sea un email: se escapa para que la URI SIP
+        # sea válida (p.ej. foo@dominio.com -> foo%40dominio.com).
+        return quote(self.user, safe="")
+
     @property
     def aor(self):
-        return f"sip:{self.user}@{self.domain}"
+        return f"sip:{self._uri_user()}@{self.domain}"
 
     def contact(self):
         scheme = "sip"
         tp = ";transport=tls" if self.transport == "tls" else ""
-        return f"<{scheme}:{self.user}@{self.local_ip}:{self.local_port}{tp}>"
+        return f"<{scheme}:{self._uri_user()}@{self.local_ip}:{self.local_port}{tp}>"
 
     def via(self, branch):
         tp = "TLS" if self.transport == "tls" else "UDP"

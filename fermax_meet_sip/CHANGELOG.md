@@ -1,5 +1,11 @@
 # Cambios
 
+## 0.1.1
+- Soporta **usuario tipo email** (cuenta de la nube de Fermax): el `sip_user` se
+  escapa correctamente en la URI SIP (p. ej. `foo@dom.com` → `foo%40dom.com`), para
+  poder probar el registro con las credenciales de la app (email + contraseña).
+- Ejemplo de ambas cuentas por **TLS 4443** por defecto.
+
 ## 0.1.0
 - Primera versión: **sonda de registro SIP**.
 - Se registra como cliente SIP en `sip.fermax.com` por **UDP (5060)** o **TLS (4443)**,

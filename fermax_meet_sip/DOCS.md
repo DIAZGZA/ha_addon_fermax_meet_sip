@@ -40,25 +40,38 @@ desvío** (la cuenta de la app), no como la placa.
 
 ## Configuración
 
+En instalaciones modernas tu cuenta es **tu email de Fermax + la contraseña que
+creaste** al registrarte (el administrador vincula la vivienda a tu correo y Fermax
+te envía el email de alta). En ese caso:
+- `sip_user` = **tu email** de Fermax.
+- `sip_pass` = **la contraseña** que creaste para la app.
+
+Si en cambio te dieron un **usuario SIP numérico** (p. ej. `0065478`), usa ese en
+`sip_user` con su contraseña.
+
 ```yaml
 accounts:
-  - name: "Parcela"
-    server: "sip.fermax.com"
-    port: 4443          # TLS (sin monitor / licencia 1496)
-    transport: "tls"
-    sip_user: "XXXXXXX" # usuario SIP del desvío
-    sip_pass: "******"  # contraseña SIP (NO el login de email de la app)
   - name: "Comunidad"
     server: "sip.fermax.com"
-    port: 5060          # UDP clásico (con monitor)
-    transport: "udp"
-    sip_user: ""
-    sip_pass: ""
+    port: 4443
+    transport: "tls"
+    sip_user: "tu-email@dominio.com"   # o el usuario SIP numérico
+    sip_pass: "******"                 # la contraseña de tu cuenta Fermax
+  - name: "Parcela"
+    server: "sip.fermax.com"
+    port: 4443
+    transport: "tls"
+    sip_user: "tu-email@dominio.com"
+    sip_pass: "******"
 answer_mode: "observe"  # observe = no interfiere (responde 480) · ring = responde 180
 register_expires: 300
 verify_tls: false       # el cert de Fermax puede no validar; déjalo en false salvo que sepas lo contrario
-log_level: "info"
+log_level: "debug"      # debug para ver el detalle del registro en la primera prueba
 ```
+
+> Si el registro falla con el email, es señal de que la app hace **login en la nube
+> primero** (no un REGISTER SIP directo). Entonces el camino es **capturar el tráfico
+> de la app** para replicar ese login; ponte en contacto y te guío.
 
 - `auth_user` (opcional): usuario para la autenticación digest si difiere del
   `sip_user`.
