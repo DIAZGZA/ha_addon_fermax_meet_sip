@@ -1,5 +1,8 @@
 # Cambios
 
+## 0.2.2
+- **Arreglo clave:** el `accessToken` del login viene **anidado** (p. ej. `token.accessToken`); antes se cogía el objeto entero y se enviaba `Bearer <dict>` → de ahí el **401** en `/homes/` (y un crash al loguear). Ahora se busca el token recursivamente. Esto debería desbloquear la obtención de credenciales SIP.
+
 ## 0.2.1
 - Diagnóstico del 401 en `/homes/`: prueba **varias formas de autenticación** (Bearer, token crudo, tokenType, x-access-token, cabecera token) y **vuelca la respuesta del login sin secretos** en el bloque *discovery* (puede incluir ya las casas/credenciales). Muestra el tipo de token y los intentos con su código HTTP.
 

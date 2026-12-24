@@ -43,13 +43,31 @@ def _first(d, *keys, default=None):
     return default
 
 
+def _find_str(obj, names):
+    """Busca recursivamente la primera CADENA no vacía cuya clave esté en names."""
+    low = [n.lower() for n in names]
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if k.lower() in low and isinstance(v, str) and v:
+                return v
+        for v in obj.values():
+            r = _find_str(v, names)
+            if r:
+                return r
+    elif isinstance(obj, list):
+        for v in obj:
+            r = _find_str(v, names)
+            if r:
+                return r
+    return None
+
+
 def extract_token(js):
-    """Saca el accessToken de la respuesta de login (varias variantes)."""
-    if not isinstance(js, dict):
-        return None, None
-    data = js.get("data") if isinstance(js.get("data"), dict) else js
-    access = _first(data, "accessToken", "access_token", "token", "jwt")
-    refresh = _first(data, "refreshToken", "refresh_token")
+    """Saca el accessToken de la respuesta de login (puede venir anidado, p.ej.
+    {"token": {"accessToken": ...}})."""
+    access = (_find_str(js, ["accessToken", "access_token"])
+              or _find_str(js, ["jwt", "idToken", "token"]))
+    refresh = _find_str(js, ["refreshToken", "refresh_token"])
     return access, refresh
 
 
@@ -181,8 +199,7 @@ async def login_and_discover(base, email, password, verify_tls, logger):
         if not access:
             logger("error", "Login OK pero no encuentro accessToken; revisa discovery")
             return [], login_struct
-        token_type = _first(js if not isinstance(js.get("data"), dict) else js["data"],
-                            "tokenType", "token_type", default="Bearer")
+        token_type = _find_str(js, ["tokenType", "token_type"]) or "Bearer"
         logger("info", f"Login OK; token tipo={token_type} "
                        f"({access[:6]}…{access[-4:]} len={len(access)})")
 
