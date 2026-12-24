@@ -1,5 +1,8 @@
 # Cambios
 
+## 0.2.5
+- Captura el **mensaje del error** (`detail`) de las respuestas 4xx en `attempts`/`cred_attempts`, para leer qué parámetro pide realmente el endpoint `/home` (daba 400 sin pista).
+
 ## 0.2.4
 - Descubrimiento en pasos: `/user` (200) → saca tu `uuid` → pide el listado de casas con `userId`/paginación (`/home/user?userId=…`, `/home?userId=…`, `?page&size`) → por cada casa busca las **credenciales SIP** (`/home/{id}/credentials`, `/home/{id}`, `/meetme-license/.../credentials`…). Vuelca en *discovery* `attempts`, `cred_attempts` y `samples_redacted` para fijar la ruta buena.
 

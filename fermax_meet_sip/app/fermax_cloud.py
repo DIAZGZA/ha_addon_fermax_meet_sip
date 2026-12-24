@@ -216,15 +216,29 @@ async def login_and_discover(base, email, password, verify_tls, logger):
                         js2 = json.loads(t) if t.strip() else None
                     except Exception:
                         js2 = {"_raw": t[:300]}
-                    return r.status, js2
+                    return r.status, js2, t
             except Exception as e:
-                return -1, {"_err": str(e)}
+                return -1, {"_err": str(e)}, str(e)
+
+        def _err_snip(status, body):
+            """Para 4xx devuelve el 'detail'/mensaje del error (truncado)."""
+            if status == 200:
+                return ""
+            try:
+                j = json.loads(body) if body and body.strip().startswith("{") else None
+                if isinstance(j, dict):
+                    msg = j.get("detail") or j.get("message") or j.get("error") or ""
+                    if msg:
+                        return " :: " + str(msg)[:200]
+            except Exception:
+                pass
+            return " :: " + body[:160].replace("\n", " ") if body else ""
 
         attempts = []
         samples = {}
 
         # 1) usuario -> uuid
-        st, user = await _get("/meetme-user/api/v1/user")
+        st, user, _b = await _get("/meetme-user/api/v1/user")
         attempts.append(f"/meetme-user/api/v1/user -> {st}")
         uuid = None
         if isinstance(user, dict):
@@ -248,8 +262,8 @@ async def login_and_discover(base, email, password, verify_tls, logger):
         homes = []
         homes_path = None
         for path in home_candidates:
-            st, js2 = await _get(path)
-            attempts.append(f"{path} -> {st}")
+            st, js2, body = await _get(path)
+            attempts.append(f"{path} -> {st}{_err_snip(st, body)}")
             if st == 200 and js2 is not None:
                 lst = _as_list(js2)
                 if lst:
@@ -280,8 +294,8 @@ async def login_and_discover(base, email, password, verify_tls, logger):
                 f"/meetme-home/api/v1/credentials?homeId={hid}",
                 f"/meetme-home/api/v1/home/credentials?homeId={hid}",
             ]:
-                st, js2 = await _get(cpath)
-                cred_attempts.append(f"{cpath} -> {st}")
+                st, js2, body = await _get(cpath)
+                cred_attempts.append(f"{cpath} -> {st}{_err_snip(st, body)}")
                 if st == 200 and js2 is not None:
                     samples[cpath] = redact(js2)
                     found = False
