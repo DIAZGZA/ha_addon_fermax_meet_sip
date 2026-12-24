@@ -203,60 +203,110 @@ async def login_and_discover(base, email, password, verify_tls, logger):
         logger("info", f"Login OK; token tipo={token_type} "
                        f"({access[:6]}…{access[-4:]} len={len(access)})")
 
-        # --- Bearer es el auth correcto; probamos los endpoints candidatos (GET) ---
+        # --- Bearer es correcto; descubrimiento en pasos: user -> casas -> credenciales ---
         base_h = dict(headers)
         base_h.pop("Content-Type", None)  # GET sin body
         base_h["Authorization"] = f"Bearer {access}"
-        candidates = [
-            "/meetme-home/api/v1/home",
-            "/meetme-home/api/v1/home/",
-            "/meetme-home/api/v1/home/user",
-            "/meetme-home/api/v1/homes",
-            "/meetme-home/api/v1/contacts",
-            "/meetme-home/api/v1/contacts/",
-            "/meetme-user/api/v1/user",
-            "/meetme-user/api/v1/user/",
-            "/meetme-user/api/v1/device",
-            "/meetme-home/api/v2/calls/registry/",
-        ]
-        attempts = []
-        ok_bodies = {}   # path -> json
-        for path in candidates:
+
+        async def _get(path):
             try:
                 async with s.get(base + path, headers=base_h) as r:
                     t = await r.text()
-                    attempts.append(f"{path} -> {r.status}")
-                    logger("debug", f"GET {path} -> {r.status} {t[:100]}")
-                    if r.status == 200 and t.strip():
-                        try:
-                            ok_bodies[path] = json.loads(t)
-                        except Exception:
-                            ok_bodies[path] = {"_raw": t[:300]}
+                    try:
+                        js2 = json.loads(t) if t.strip() else None
+                    except Exception:
+                        js2 = {"_raw": t[:300]}
+                    return r.status, js2
             except Exception as e:
-                attempts.append(f"{path} -> ERR {e}")
+                return -1, {"_err": str(e)}
 
-        # buscar credenciales SIP en cualquiera de las respuestas 200
+        attempts = []
+        samples = {}
+
+        # 1) usuario -> uuid
+        st, user = await _get("/meetme-user/api/v1/user")
+        attempts.append(f"/meetme-user/api/v1/user -> {st}")
+        uuid = None
+        if isinstance(user, dict):
+            uuid = user.get("uuid") or user.get("id")
+
+        # 2) listado de casas (necesita parámetros)
+        home_candidates = [
+            "/meetme-home/api/v1/home?page=0&size=50",
+            "/meetme-home/api/v1/home/user?page=0&size=50",
+            "/meetme-home/api/v1/home/user",
+        ]
+        if uuid:
+            home_candidates = [
+                f"/meetme-home/api/v1/home/user?userId={uuid}",
+                f"/meetme-home/api/v1/home/user?userId={uuid}&page=0&size=50",
+                f"/meetme-home/api/v1/home?userId={uuid}",
+                f"/meetme-home/api/v1/home/user?userUuid={uuid}",
+            ] + home_candidates
+        home_candidates.append(f"/meetme-home/api/v1/home/user?email={email}")
+
+        homes = []
+        homes_path = None
+        for path in home_candidates:
+            st, js2 = await _get(path)
+            attempts.append(f"{path} -> {st}")
+            if st == 200 and js2 is not None:
+                lst = _as_list(js2)
+                if lst:
+                    homes = lst
+                    homes_path = path
+                    samples[path] = redact(js2)
+                    break
+
+        # 3) credenciales SIP: del propio home o de un endpoint de credenciales
         accounts = []
-        creds_from = None
-        for path, js2 in ok_bodies.items():
-            for item in _as_list(js2):
-                acc = extract_sip_account(item)
-                if acc and not any(a["sip_user"] == acc["sip_user"] for a in accounts):
-                    accounts.append(acc)
-                    creds_from = creds_from or path
+        cred_attempts = []
+
+        def _home_id(h):
+            return _first(h, "homeId", "id", "home_id", "HomeId")
+
+        for h in homes:
+            acc = extract_sip_account(h)
+            if acc:
+                accounts.append(acc)
+                continue
+            hid = _home_id(h)
+            if not hid:
+                continue
+            for cpath in [
+                f"/meetme-home/api/v1/home/{hid}/credentials",
+                f"/meetme-home/api/v1/home/{hid}",
+                f"/meetme-license/api/v1/credentials?homeId={hid}",
+                f"/meetme-home/api/v1/credentials?homeId={hid}",
+                f"/meetme-home/api/v1/home/credentials?homeId={hid}",
+            ]:
+                st, js2 = await _get(cpath)
+                cred_attempts.append(f"{cpath} -> {st}")
+                if st == 200 and js2 is not None:
+                    samples[cpath] = redact(js2)
+                    found = False
+                    for item in _as_list(js2):
+                        a = extract_sip_account(item)
+                        if a:
+                            accounts.append(a)
+                            found = True
+                    if found:
+                        break
 
         discovery = {
             "login_ok": True,
             "token_type": token_type,
+            "uuid_found": bool(uuid),
+            "homes_path": homes_path,
+            "home_count": len(homes),
             "attempts": attempts,
-            "endpoints_200": list(ok_bodies.keys()),
+            "cred_attempts": cred_attempts,
             "sip_accounts_found": len(accounts),
-            "creds_from": creds_from,
-            "sample_redacted": {p: redact(js2) for p, js2 in list(ok_bodies.items())[:4]},
+            "samples_redacted": samples,
         }
         if not accounts:
             discovery.update(login_struct)
-            logger("warn", "Ningún endpoint 200 trajo credenciales SIP; revisa discovery")
+            logger("warn", f"Casas: {len(homes)}; sin credenciales SIP aún (revisa discovery)")
         else:
-            logger("info", f"Credenciales SIP encontradas: {len(accounts)} (de {creds_from})")
+            logger("info", f"Credenciales SIP encontradas: {len(accounts)}")
         return accounts, discovery

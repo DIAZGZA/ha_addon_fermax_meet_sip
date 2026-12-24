@@ -1,5 +1,8 @@
 # Cambios
 
+## 0.2.4
+- Descubrimiento en pasos: `/user` (200) → saca tu `uuid` → pide el listado de casas con `userId`/paginación (`/home/user?userId=…`, `/home?userId=…`, `?page&size`) → por cada casa busca las **credenciales SIP** (`/home/{id}/credentials`, `/home/{id}`, `/meetme-license/.../credentials`…). Vuelca en *discovery* `attempts`, `cred_attempts` y `samples_redacted` para fijar la ruta buena.
+
 ## 0.2.3
 - Confirmado que **`Bearer` es el auth correcto** (el 404 "No static resource" indica token aceptado pero ruta incorrecta). El add-on ahora **prueba los endpoints candidatos con Bearer** (`/home`, `/home/user`, `/contacts`, `/user`, `/device`…) y **vuelca en discovery** cuáles devuelven 200 y su contenido (sin secretos), para localizar dónde vienen las credenciales SIP.
 
