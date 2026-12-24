@@ -1,5 +1,8 @@
 # Cambios
 
+## 0.3.2
+- **Abrir puerta**: el `400 "Failed to convert 'homeId'"` revela que PUT/PATCH caían en la ruta genérica `/home/{homeId}`. El verbo correcto es **GET** con parámetros. Ahora se prueba **GET primero** y se ignoran los 400 de colisión de ruta.
+
 ## 0.3.1
 - **Abrir puerta**: la ruta `/meetme-home/api/v1/home/open-door` existe pero no acepta POST (405). Ahora se prueba el método correcto: **PUT → GET → PATCH** (para en el primero que no dé 404/405). Así descubrimos/usamos el verbo real sin abrir dos veces.
 

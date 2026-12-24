@@ -425,8 +425,11 @@ async def open_door(base, token, home_id, contact_id, relay, verify_tls,
     path = "/meetme-home/api/v1/home/open-door"
     body = {"homeId": home_id, "contactId": contact_id, "relay": relay}
     params = {"homeId": home_id, "contactId": contact_id, "relay": relay}
-    # orden: PUT (modifica estado con cuerpo) -> GET (parámetros) -> PATCH
-    attempts = [("PUT", True), ("GET", False), ("PATCH", True)]
+    # POST da 405 en esa ruta => el verbo literal es otro; GET es el candidato.
+    # PUT/PATCH sin segmento literal caen en /home/{homeId} (400 'Failed to convert').
+    # orden: GET (parámetros) -> PUT -> PATCH; ignoramos ese 400 de colisión de ruta.
+    attempts = [("GET", False), ("PUT", True), ("PATCH", True)]
+    last = (405, "sin método aceptado", None)
     try:
         async with _client(verify_tls) as s:
             for method, send_body in attempts:
@@ -437,12 +440,15 @@ async def open_door(base, token, home_id, contact_id, relay, verify_tls,
                     kw["params"] = params
                 async with s.request(method, base + path, **kw) as r:
                     t = await r.text()
-                    logger("debug", f"open-door {method} {path} -> {r.status} {t[:120]}")
-                    if r.status not in (404, 405):
+                    logger("debug", f"open-door {method} {path} -> {r.status} {t[:140]}")
+                    # colisión con /home/{homeId}: no es la ruta correcta, seguir
+                    collision = "convert 'homeId'" in t or "No static resource" in t
+                    if r.status not in (404, 405) and not collision:
                         return r.status, t[:300], f"{method} {path}"
+                    last = (r.status, t[:300], f"{method} {path}")
     except Exception as e:
         return -1, str(e), None
-    return 405, "ningún método de open-door aceptado (prueba otro)", None
+    return last
 
 
 def is_placa(contact):
