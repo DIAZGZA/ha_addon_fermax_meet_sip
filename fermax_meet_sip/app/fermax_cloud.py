@@ -244,20 +244,14 @@ async def login_and_discover(base, email, password, verify_tls, logger):
         if isinstance(user, dict):
             uuid = user.get("uuid") or user.get("id")
 
-        # 2) listado de casas (necesita parámetros)
-        home_candidates = [
-            "/meetme-home/api/v1/home?page=0&size=50",
-            "/meetme-home/api/v1/home/user?page=0&size=50",
-            "/meetme-home/api/v1/home/user",
-        ]
+        # 2) listado de casas: /home/user?userid=<uuid del usuario>  (param en minúscula)
+        home_candidates = []
         if uuid:
-            home_candidates = [
-                f"/meetme-home/api/v1/home/user?userId={uuid}",
-                f"/meetme-home/api/v1/home/user?userId={uuid}&page=0&size=50",
-                f"/meetme-home/api/v1/home?userId={uuid}",
-                f"/meetme-home/api/v1/home/user?userUuid={uuid}",
-            ] + home_candidates
-        home_candidates.append(f"/meetme-home/api/v1/home/user?email={email}")
+            home_candidates += [
+                f"/meetme-home/api/v1/home/user?userid={uuid}",
+                f"/meetme-home/api/v1/home/user?userid={uuid}&page=0&size=50",
+            ]
+        home_candidates.append("/meetme-home/api/v1/home/user")  # control (dará 400)
 
         homes = []
         homes_path = None
@@ -284,15 +278,16 @@ async def login_and_discover(base, email, password, verify_tls, logger):
             if acc:
                 accounts.append(acc)
                 continue
-            hid = _home_id(h)
+            hid = _first(h, "uuid", "homeId", "id", "home_id", "HomeId")
             if not hid:
                 continue
             for cpath in [
+                f"/meetme-home/api/v1/home?uuid={hid}",
                 f"/meetme-home/api/v1/home/{hid}/credentials",
-                f"/meetme-home/api/v1/home/{hid}",
+                f"/meetme-home/api/v1/home/credentials?uuid={hid}",
+                f"/meetme-license/api/v1/credentials?uuid={hid}",
                 f"/meetme-license/api/v1/credentials?homeId={hid}",
-                f"/meetme-home/api/v1/credentials?homeId={hid}",
-                f"/meetme-home/api/v1/home/credentials?homeId={hid}",
+                f"/meetme-home/api/v1/credentials?uuid={hid}",
             ]:
                 st, js2, body = await _get(cpath)
                 cred_attempts.append(f"{cpath} -> {st}{_err_snip(st, body)}")

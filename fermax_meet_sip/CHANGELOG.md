@@ -1,5 +1,8 @@
 # Cambios
 
+## 0.2.7
+- El servidor pedía el parámetro en **minúscula**: listado de casas = `GET /meetme-home/api/v1/home/user?userid=<uuid>`; casa concreta = `/home?uuid=<uuid casa>`. Corregido. Ahora saca las casas y busca las credenciales SIP por el `uuid` de cada casa.
+
 ## 0.2.6
 - Botón **Copiar** en cada apartado del panel (Cuentas, Llamadas, Nube discovery, Log) para enviar el contenido más fácil.
 
