@@ -1,0 +1,217 @@
+"""
+Cliente de la nube de Fermax MEET (meetmestream.fermax.io).
+
+Reproduce lo que hace la app oficial MeetMe (motor Linphone + backend REST):
+  1) login con email + contraseña  -> accessToken
+  2) lista de "homes" (viviendas/licencias) -> credenciales SIP de cada una
+  3) (futuro) abrir puerta por REST: POST sobre el homeId
+
+Endpoints descubiertos en la app v2.3.4:
+  POST  /meetme-user/api/v1/user/login     {email, password} -> {accessToken, refreshToken, ...}
+  POST  /meetme-user/api/v1/user/refresh   {refreshToken}    -> {accessToken, ...}
+  GET   /meetme-home/api/v1/homes/         (Bearer)          -> [ { ...credenciales SIP... } ]
+  GET   /meetme-home/api/v1/home/          (Bearer)
+  POST  /meetme-user/api/v1/device         (Bearer)          registro push (no imprescindible aquí)
+
+Como los nombres exactos de los campos pueden variar, este módulo es DEFENSIVO:
+busca las claves por varias variantes y, en modo discovery, devuelve la estructura
+con los secretos ocultos para poder afinar.
+"""
+
+import json
+
+try:
+    import aiohttp
+except Exception:  # pragma: no cover
+    aiohttp = None
+
+DEFAULT_BASE = "https://meetmestream.fermax.io"
+UA = "MeetMe/2.3.4 (HomeAssistant; interoperabilidad)"
+
+LOGIN_PATH = "/meetme-user/api/v1/user/login"
+REFRESH_PATH = "/meetme-user/api/v1/user/refresh"
+HOMES_PATHS = ["/meetme-home/api/v1/homes/", "/meetme-home/api/v1/home/"]
+
+
+def _first(d, *keys, default=None):
+    if not isinstance(d, dict):
+        return default
+    low = {k.lower(): v for k, v in d.items()}
+    for k in keys:
+        if k.lower() in low and low[k.lower()] not in (None, ""):
+            return low[k.lower()]
+    return default
+
+
+def extract_token(js):
+    """Saca el accessToken de la respuesta de login (varias variantes)."""
+    if not isinstance(js, dict):
+        return None, None
+    data = js.get("data") if isinstance(js.get("data"), dict) else js
+    access = _first(data, "accessToken", "access_token", "token", "jwt")
+    refresh = _first(data, "refreshToken", "refresh_token")
+    return access, refresh
+
+
+def _as_list(js):
+    if isinstance(js, list):
+        return js
+    if isinstance(js, dict):
+        for k in ("data", "homes", "items", "results", "content"):
+            if isinstance(js.get(k), list):
+                return js[k]
+        # a veces un único objeto
+        return [js]
+    return []
+
+
+def extract_sip_account(home):
+    """De un objeto 'home' saca { name, sip_user, sip_pass, domain, server, port,
+    transport, home_id }. Devuelve None si no encuentra usuario/clave SIP."""
+    if not isinstance(home, dict):
+        return None
+    # el bloque de credenciales puede venir anidado
+    cred = None
+    for k in ("credentials", "sipCredentials", "sip", "account", "sipAccount"):
+        v = home.get(k) or home.get(k.capitalize())
+        if isinstance(v, dict):
+            cred = v
+            break
+    src = cred or home
+
+    user = _first(src, "username", "user", "sipUsername", "sip_user", "login")
+    pw = _first(src, "password", "pass", "sipPassword", "sip_pass", "secret")
+    domain = _first(src, "domain", "sipDomain", "realm", default="sip.fermax.com")
+    proxy = _first(src, "proxyDomain", "proxy", "host", "server", "outboundProxy",
+                   default=domain)
+    port = _first(src, "port", default=None)
+    typ = str(_first(src, "type", "transport", default="tls")).lower()
+
+    # proxy puede venir como "sip.fermax.com:4443" o "tls:sip.fermax.com:4443"
+    transport = "tls"
+    server = proxy
+    if isinstance(proxy, str):
+        p = proxy
+        for pref in ("sips:", "sip:", "tls://", "tcp://", "udp://"):
+            if p.lower().startswith(pref):
+                if "udp" in pref:
+                    transport = "udp"
+                p = p[len(pref):]
+                break
+        if ":" in p and p.rsplit(":", 1)[1].isdigit():
+            server, pport = p.rsplit(":", 1)
+            port = port or int(pport)
+        else:
+            server = p
+    if typ in ("udp", "tcp", "tls"):
+        transport = "tls" if typ == "tcp" else typ
+    if not port:
+        port = 4443 if transport == "tls" else 5060
+
+    if not user or pw is None:
+        return None
+    name = _first(home, "name", "alias", "homeName", "tag", default=str(user))
+    home_id = _first(home, "homeId", "id", "home_id", "HomeId")
+    return {
+        "name": str(name),
+        "sip_user": str(user),
+        "sip_pass": str(pw),
+        "domain": str(domain),
+        "server": str(server),
+        "port": int(port),
+        "transport": transport,
+        "home_id": home_id,
+    }
+
+
+def redact(obj, _depth=0):
+    """Copia de la estructura con secretos ocultos, para discovery seguro."""
+    SECRET = ("password", "pass", "token", "secret", "accesstoken", "refreshtoken",
+              "jwt", "authorization", "voiptoken", "pushtoken", "apikey")
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            if any(s in k.lower() for s in SECRET) and isinstance(v, (str, int)):
+                sv = str(v)
+                out[k] = f"<{len(sv)} chars>"
+            else:
+                out[k] = redact(v, _depth + 1)
+        return out
+    if isinstance(obj, list):
+        return [redact(v, _depth + 1) for v in obj[:10]]
+    if isinstance(obj, str) and len(obj) > 80:
+        return obj[:80] + "…"
+    return obj
+
+
+async def login_and_discover(base, email, password, verify_tls, logger):
+    """Devuelve (accounts, discovery) donde accounts es lista de dicts SIP y
+    discovery es la estructura (sin secretos) para depurar."""
+    if aiohttp is None:
+        logger("error", "aiohttp no disponible")
+        return [], {}
+    import ssl as _ssl
+    ssl_ctx = None
+    if not verify_tls:
+        ssl_ctx = _ssl.create_default_context()
+        ssl_ctx.check_hostname = False
+        ssl_ctx.verify_mode = _ssl.CERT_NONE
+    base = base.rstrip("/")
+    headers = {"User-Agent": UA, "Accept": "application/json",
+               "Content-Type": "application/json"}
+    timeout = aiohttp.ClientTimeout(total=25)
+    connector = aiohttp.TCPConnector(ssl=ssl_ctx) if ssl_ctx else None
+    async with aiohttp.ClientSession(timeout=timeout, connector=connector) as s:
+        # --- login ---
+        try:
+            async with s.post(base + LOGIN_PATH,
+                              data=json.dumps({"email": email, "password": password}),
+                              headers=headers) as r:
+                txt = await r.text()
+                if r.status not in (200, 201):
+                    logger("error", f"Login HTTP {r.status}: {txt[:200]}")
+                    return [], {"login_status": r.status, "body": txt[:300]}
+                js = json.loads(txt)
+        except Exception as e:
+            logger("error", f"Login falló: {e}")
+            return [], {"error": str(e)}
+        access, refresh = extract_token(js)
+        if not access:
+            logger("error", "Login OK pero no encuentro accessToken; revisa discovery")
+            return [], {"login_keys": list(js.keys()) if isinstance(js, dict) else None,
+                        "login_redacted": redact(js)}
+        logger("info", "Login en la nube de Fermax: OK")
+        auth = dict(headers)
+        auth["Authorization"] = f"Bearer {access}"
+
+        # --- homes ---
+        homes_js = None
+        used_path = None
+        for path in HOMES_PATHS:
+            try:
+                async with s.get(base + path, headers=auth) as r:
+                    t = await r.text()
+                    if r.status == 200:
+                        homes_js = json.loads(t)
+                        used_path = path
+                        break
+                    logger("debug", f"GET {path} -> {r.status}")
+            except Exception as e:
+                logger("debug", f"GET {path} error: {e}")
+        if homes_js is None:
+            return [], {"homes": "no obtenidas", "token": "ok"}
+
+        homes = _as_list(homes_js)
+        accounts = []
+        for h in homes:
+            acc = extract_sip_account(h)
+            if acc:
+                accounts.append(acc)
+        logger("info", f"Viviendas: {len(homes)}; con credenciales SIP: {len(accounts)}")
+        discovery = {
+            "homes_path": used_path,
+            "home_count": len(homes),
+            "sip_accounts_found": len(accounts),
+            "sample_redacted": redact(homes[:3]),
+        }
+        return accounts, discovery

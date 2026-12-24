@@ -7,10 +7,12 @@ la app **MeetMe**). Las llamadas MEET son **SIP** y todo el sistema se registra 
 la **nube de Fermax** (`sip.fermax.com`): este add-on actúa como **otro cliente
 SIP** y detecta las llamadas entrantes.
 
-> 🏗️ **Fase 1 (v0.1): sonda de registro.** Se registra con tus credenciales
-> (UDP 5060 / TLS 4443), muestra el estado en un panel y **avisa en cada llamada**
-> (evento `fermax_meet_call`). Aún **sin audio/vídeo** — eso llega en v0.2/v0.3.
-> Primero confirmamos que un cliente SIP estándar puede registrarse y recibir.
+> 🏗️ **Estado:** pon tu **email + contraseña de MeetMe** y el add-on hace el
+> **login en la nube de Fermax**, obtiene las **credenciales SIP** de tus viviendas
+> y las **registra** (UDP 5060 / TLS 4443), mostrando el estado en un panel y
+> **avisando en cada llamada** (evento `fermax_meet_call`). Aún **sin audio/vídeo**
+> — eso llega después. La app usa **Linphone** + API REST; el add-on reproduce ese
+> flujo.
 
 ## Instalación
 
@@ -18,24 +20,21 @@ SIP** y detecta las llamadas entrantes.
 2. Añade `https://github.com/DIAZGZA/ha_addon_fermax_meet_sip` (o usa el botón de arriba).
 3. Instala **Fermax MEET SIP**, configúralo (ver [DOCS](fermax_meet_sip/DOCS.md)) y arráncalo.
 
-## ⚠️ Nota sobre credenciales
+## Credenciales
 
-Hay dos capas: las **de la placa** y las **del desvío a la app** (la que recibe la
-llamada). En instalaciones modernas la app entra con **email + contraseña de
-invitación** y la **nube** le da la identidad SIP. Para recibir, el add-on necesita
-las credenciales **del desvío**:
-- **Parcela sin monitor** (licencia **ref. 1496**): el panel llama a
-  `sip:USUARIO@sip.fermax.com` → usa ese `USUARIO`/contraseña.
-- **Residente de comunidad** (solo email de invitación): puede requerir una fase que
-  **replique el login en la nube**. Ver [DOCS](fermax_meet_sip/DOCS.md).
+Solo necesitas tu **email + contraseña de la app MeetMe**. El add-on hace el login
+en la nube de Fermax y obtiene por ti las credenciales SIP de cada vivienda. (Tu
+email por sí solo **no** es una credencial SIP; por eso hace falta el login.)
+Ver [DOCS](fermax_meet_sip/DOCS.md).
 
 ## Hoja de ruta
 
 | Versión | Contenido |
 |---|---|
-| **v0.1** ✅ | Registro SIP (UDP/TLS) + detección de llamadas + evento HA |
-| v0.2 | Audio bidireccional + **abrir puerta (DTMF)** |
-| v0.3 | **Vídeo H.264** en el panel (go2rtc/WebRTC) |
+| **v0.1** ✅ | Sonda de registro SIP (UDP/TLS) + detección de llamadas + evento HA |
+| **v0.2** ✅ | **Login en la nube** → credenciales SIP automáticas y registro |
+| v0.3 | **Abrir puerta** (REST por `homeId`) + audio |
+| v0.4 | **Vídeo H.264** en el panel (go2rtc/WebRTC) |
 
 ## Idiomas / Languages
 

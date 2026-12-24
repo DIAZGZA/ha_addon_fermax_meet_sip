@@ -38,40 +38,48 @@ desvío** (la cuenta de la app), no como la placa.
 > el tráfico de la app MeetMe** (por el router ASUS o un proxy) y ver cómo se
 > registra. Pregunta y te guío.
 
-## Configuración
+## Configuración — Modo nube (recomendado)
 
-En instalaciones modernas tu cuenta es **tu email de Fermax + la contraseña que
-creaste** al registrarte (el administrador vincula la vivienda a tu correo y Fermax
-te envía el email de alta). En ese caso:
-- `sip_user` = **tu email** de Fermax.
-- `sip_pass` = **la contraseña** que creaste para la app.
+La app oficial inicia sesión en la **nube de Fermax** (`meetmestream.fermax.io`) con
+tu **email + contraseña** y de ahí obtiene las **credenciales SIP** de cada vivienda.
+El add-on hace lo mismo: **solo tienes que poner tu email y tu contraseña**.
 
-Si en cambio te dieron un **usuario SIP numérico** (p. ej. `0065478`), usa ese en
-`sip_user` con su contraseña.
+```yaml
+fermax_email: "tu-email@dominio.com"     # el de tu cuenta Fermax MeetMe
+fermax_password: "tu-contraseña"         # la que creaste al darte de alta
+answer_mode: "observe"  # observe = no interfiere (responde 480) · ring = responde 180
+verify_tls: false
+log_level: "debug"
+# accounts: []   # (opcional) solo si quieres meter credenciales SIP a mano
+```
+
+Al arrancar, el add-on:
+1. Inicia sesión en la nube de Fermax.
+2. Lee tus viviendas/licencias y sus credenciales SIP.
+3. Registra cada una en `sip.fermax.com` y muestra el estado en el panel.
+
+En el panel verás un bloque **"Nube (discovery)"** con la estructura de la respuesta
+**sin contraseñas ni tokens**: si algo no cuadra, cópialo (es seguro) y se ajusta el
+mapeo de campos.
+
+### Alternativa: credenciales SIP a mano
+
+Si ya tienes el **usuario y contraseña SIP** de una licencia (p. ej. numérico tipo
+`0065478`), puedes saltarte la nube y ponerlos directamente en `accounts`:
 
 ```yaml
 accounts:
-  - name: "Comunidad"
-    server: "sip.fermax.com"
-    port: 4443
-    transport: "tls"
-    sip_user: "tu-email@dominio.com"   # o el usuario SIP numérico
-    sip_pass: "******"                 # la contraseña de tu cuenta Fermax
   - name: "Parcela"
     server: "sip.fermax.com"
     port: 4443
     transport: "tls"
-    sip_user: "tu-email@dominio.com"
+    sip_user: "0065478"
     sip_pass: "******"
-answer_mode: "observe"  # observe = no interfiere (responde 480) · ring = responde 180
-register_expires: 300
-verify_tls: false       # el cert de Fermax puede no validar; déjalo en false salvo que sepas lo contrario
-log_level: "debug"      # debug para ver el detalle del registro en la primera prueba
+    domain: "sip.fermax.com"   # opcional
 ```
 
-> Si el registro falla con el email, es señal de que la app hace **login en la nube
-> primero** (no un REGISTER SIP directo). Entonces el camino es **capturar el tráfico
-> de la app** para replicar ese login; ponte en contacto y te guío.
+> Nota: tu **email** NO es la credencial SIP (da 401). Por eso el modo nube hace el
+> login primero.
 
 - `auth_user` (opcional): usuario para la autenticación digest si difiere del
   `sip_user`.

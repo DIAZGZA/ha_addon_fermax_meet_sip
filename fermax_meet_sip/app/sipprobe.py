@@ -147,6 +147,7 @@ STATE = {
     "accounts": {},   # name -> dict(status, detail, contact, last_register, expires)
     "calls": [],      # lista de llamadas recibidas (más reciente primero)
     "log": [],        # líneas de log recientes
+    "discovery": {},  # estructura (sin secretos) de la respuesta de la nube
 }
 
 
@@ -188,7 +189,8 @@ class SipAccount:
         self.expires = int(expires)
         self.verify_tls = verify_tls
 
-        self.domain = self.server
+        # dominio de la identidad SIP (AOR/realm); puede diferir del host del proxy
+        self.domain = str(cfg.get("domain") or self.server).strip()
         self.call_id = f"{rand_token(16)}@fermax-meet-sip"
         self.from_tag = rand_token(8)
         self.cseq = 0
@@ -558,6 +560,7 @@ PANEL = """<!doctype html><html lang=es><head><meta charset=utf-8>
 <div class=wrap>
  <div class=card><h3>Cuentas</h3><div id=accs>…</div></div>
  <div class=card><h3>Llamadas recibidas</h3><div id=calls><small>ninguna todavía</small></div></div>
+ <div class=card><h3>Nube (discovery)</h3><pre id=disc><small>—</small></pre></div>
  <div class=card><h3>Log</h3><pre id=log></pre></div>
 </div>
 <script>
@@ -572,6 +575,7 @@ async function tick(){
    `<div class=call><b>${c.account}</b> · ${c.time}<br><small>${c.from}</small>`+
    ` <small>[audio:${c.has_audio?'sí':'no'} vídeo:${c.has_video?'sí':'no'}]</small></div>`).join('')
    :'<small>ninguna todavía</small>');
+  document.getElementById('disc').textContent=d.discovery&&Object.keys(d.discovery).length?JSON.stringify(d.discovery,null,1):'—';
   document.getElementById('log').textContent=d.log.slice(0,80).join('\\n');
  }catch(e){}
 }
@@ -604,10 +608,29 @@ async def main():
     answer_mode = opts.get("answer_mode", "observe")
     expires = int(opts.get("register_expires", 300))
     verify_tls = bool(opts.get("verify_tls", False))
-    accounts = opts.get("accounts", []) or []
+    accounts = list(opts.get("accounts", []) or [])
 
-    log("info", f"Arranque Fermax MEET SIP; cuentas={len(accounts)} modo={answer_mode}")
+    email = str(opts.get("fermax_email", "")).strip()
+    password = str(opts.get("fermax_password", ""))
+    api_base = str(opts.get("api_base") or "https://meetmestream.fermax.io").strip()
+
+    log("info", f"Arranque Fermax MEET SIP; modo={answer_mode}")
     await start_panel()
+
+    # --- modo nube: login con email+contraseña y obtener credenciales SIP ---
+    if email and password:
+        import fermax_cloud
+        log("info", f"Modo nube: login de {email} en {api_base}")
+        cloud_accounts, discovery = await fermax_cloud.login_and_discover(
+            api_base, email, password, verify_tls, log)
+        STATE["discovery"] = discovery
+        for ca in cloud_accounts:
+            # evita duplicar una cuenta ya puesta a mano con el mismo usuario
+            if any(str(a.get("sip_user")) == ca["sip_user"] for a in accounts):
+                continue
+            accounts.append(ca)
+        if not cloud_accounts:
+            log("warn", "La nube no devolvió credenciales SIP. Revisa 'discovery' en el panel.")
 
     tasks = []
     for cfg in accounts:
@@ -618,7 +641,7 @@ async def main():
         tasks.append(asyncio.ensure_future(acc.run()))
 
     if not tasks:
-        log("warn", "No hay cuentas SIP válidas. Configura 'accounts' en el add-on.")
+        log("warn", "No hay cuentas SIP. Pon fermax_email+fermax_password o 'accounts'.")
     while True:
         await asyncio.sleep(3600)
 

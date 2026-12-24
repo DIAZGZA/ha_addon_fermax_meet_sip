@@ -1,5 +1,5 @@
 name: "Fermax MEET SIP"
-version: "0.1.1"
+version: "0.2.0"
 slug: "fermax_meet_sip"
 description: "Pasarela SIP para recibir las llamadas de videoporteros Fermax MEET (app MeetMe) en Home Assistant. Fase 1: sonda de registro y detección de llamadas."
 url: "https://github.com/DIAZGZA/ha_addon_fermax_meet_sip"
@@ -20,24 +20,18 @@ host_network: false
 map:
   - share:rw
 options:
-  accounts:
-    - name: "Parcela"
-      server: "sip.fermax.com"
-      port: 4443
-      transport: "tls"
-      sip_user: ""
-      sip_pass: ""
-    - name: "Comunidad"
-      server: "sip.fermax.com"
-      port: 4443
-      transport: "tls"
-      sip_user: ""
-      sip_pass: ""
+  fermax_email: ""
+  fermax_password: ""
+  api_base: "https://meetmestream.fermax.io"
+  accounts: []
   answer_mode: "observe"
   register_expires: 300
   verify_tls: false
-  log_level: "info"
+  log_level: "debug"
 schema:
+  fermax_email: str?
+  fermax_password: password?
+  api_base: str
   accounts:
     - name: str
       server: str
@@ -45,6 +39,7 @@ schema:
       transport: "list(udp|tls)"
       sip_user: str
       sip_pass: password
+      domain: str?
       auth_user: str?
   answer_mode: "list(observe|ring)"
   register_expires: int(60,3600)

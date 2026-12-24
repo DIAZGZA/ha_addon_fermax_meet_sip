@@ -1,5 +1,20 @@
 # Cambios
 
+## 0.2.0
+- **Modo nube (login con email + contraseña).** El add-on reproduce lo que hace la
+  app oficial: inicia sesión en `meetmestream.fermax.io`
+  (`/meetme-user/api/v1/user/login`), obtiene tus **viviendas/licencias**
+  (`/meetme-home/api/v1/homes/`) y de ahí **las credenciales SIP reales** de cada una,
+  y las registra en `sip.fermax.com` automáticamente. **Ya no hay que meter
+  usuario/clave SIP a mano** (el email por sí solo daba 401 porque no es la
+  credencial SIP).
+- Nuevas opciones `fermax_email`, `fermax_password`, `api_base`.
+- El panel muestra un bloque **"Nube (discovery)"** con la estructura de la respuesta
+  **sin secretos**, para afinar el mapeo de campos si hiciera falta.
+- (La app abre la puerta por **REST con el `homeId`**, no por DTMF; se añadirá al
+  tener el registro confirmado.)
+- Descubierto con la app MeetMe 2.3.4 (motor **Linphone**).
+
 ## 0.1.1
 - Soporta **usuario tipo email** (cuenta de la nube de Fermax): el `sip_user` se
   escapa correctamente en la URI SIP (p. ej. `foo@dom.com` → `foo%40dom.com`), para
