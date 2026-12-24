@@ -150,7 +150,8 @@ def extract_sip_account(home):
 def redact(obj, _depth=0):
     """Copia de la estructura con secretos ocultos, para discovery seguro."""
     SECRET = ("password", "pass", "token", "secret", "accesstoken", "refreshtoken",
-              "jwt", "authorization", "voiptoken", "pushtoken", "apikey")
+              "jwt", "authorization", "voiptoken", "pushtoken", "apikey",
+              "ha1", "session_state", "sessionstate")
     if isinstance(obj, dict):
         out = {}
         for k, v in obj.items():

@@ -1,5 +1,9 @@
 # Cambios
 
+## 0.2.9
+- **Registro SIP funcionando** (REGISTRADO/200) con las credenciales obtenidas de la nube.
+- Privacidad: el volcado *discovery* oculta también `ha1` y `session_state` (son credenciales/identificadores de sesión).
+
 ## 0.2.8
 - **Credenciales SIP reales mapeadas.** La casa trae `sipLicense` (usuario = nº de licencia), `realm`, `ha1` (digest precalculado) y `password`. Antes se cogía el objeto `user` como usuario → registro fallido. Ahora usa `sipLicense` y **autentica con `ha1`** (sin necesitar la clave en claro) o con la contraseña. Debería salir **REGISTRADO** en `sip.fermax.com:4443` (TLS).
 
