@@ -1,5 +1,8 @@
 # Cambios
 
+## 0.3.1
+- **Abrir puerta**: la ruta `/meetme-home/api/v1/home/open-door` existe pero no acepta POST (405). Ahora se prueba el método correcto: **PUT → GET → PATCH** (para en el primero que no dé 404/405). Así descubrimos/usamos el verbo real sin abrir dos veces.
+
 ## 0.3.0
 - **Panel de Contactos**: lista tus placas y usuarios obtenidos de la nube.
   - Placas de calle: botones **Llamar · Abrir puerta · Vídeo · Colgar**.

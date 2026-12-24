@@ -416,24 +416,33 @@ async def get_homes(base, token, uuid, verify_tls):
 
 async def open_door(base, token, home_id, contact_id, relay, verify_tls,
                     logger=lambda *a: None):
-    """POST para abrir la puerta de un contacto. Prueba las rutas conocidas y para
-    en la primera que no sea 404/405 (para no abrir dos veces). Cuerpo:
-    {homeId, contactId, relay}. Devuelve (status, texto, ruta)."""
-    body = {"homeId": home_id, "contactId": contact_id, "relay": relay}
+    """Abre la puerta de un contacto. La ruta /meetme-home/api/v1/home/open-door
+    existe (POST da 405), así que probamos el método correcto: PUT y PATCH con
+    cuerpo UnlockHomeRequest {homeId,contactId,relay}, y GET con esos parámetros.
+    Para en el primer método que NO dé 404/405 (para no abrir dos veces).
+    Devuelve (status, texto, 'METODO ruta')."""
     base = base.rstrip("/")
-    paths = list(OPEN_DOOR_PATHS) + [f"/meetme-home/api/v1/home/{home_id}/open-door"]
+    path = "/meetme-home/api/v1/home/open-door"
+    body = {"homeId": home_id, "contactId": contact_id, "relay": relay}
+    params = {"homeId": home_id, "contactId": contact_id, "relay": relay}
+    # orden: PUT (modifica estado con cuerpo) -> GET (parámetros) -> PATCH
+    attempts = [("PUT", True), ("GET", False), ("PATCH", True)]
     try:
         async with _client(verify_tls) as s:
-            for p in paths:
-                async with s.post(base + p, data=json.dumps(body),
-                                  headers=_auth(token, True)) as r:
+            for method, send_body in attempts:
+                kw = {"headers": _auth(token, with_ct=send_body)}
+                if send_body:
+                    kw["data"] = json.dumps(body)
+                else:
+                    kw["params"] = params
+                async with s.request(method, base + path, **kw) as r:
                     t = await r.text()
-                    logger("debug", f"open-door {p} -> {r.status} {t[:120]}")
+                    logger("debug", f"open-door {method} {path} -> {r.status} {t[:120]}")
                     if r.status not in (404, 405):
-                        return r.status, t[:300], p
+                        return r.status, t[:300], f"{method} {path}"
     except Exception as e:
         return -1, str(e), None
-    return 404, "ninguna ruta de open-door respondió", None
+    return 405, "ningún método de open-door aceptado (prueba otro)", None
 
 
 def is_placa(contact):
