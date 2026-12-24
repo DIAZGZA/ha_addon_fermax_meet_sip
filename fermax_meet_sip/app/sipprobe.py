@@ -553,17 +553,26 @@ PANEL = """<!doctype html><html lang=es><head><meta charset=utf-8>
  .mid{background:#78350f;color:#fef3c7}
  .call{font-size:13px;padding:6px 0;border-bottom:1px solid #334155}
  small{color:#94a3b8}
- pre{white-space:pre-wrap;font-size:11px;color:#94a3b8;max-height:160px;overflow:auto}
- h3{margin:4px 0 8px}
+ pre{white-space:pre-wrap;font-size:11px;color:#94a3b8;max-height:220px;overflow:auto}
+ .hd{display:flex;justify-content:space-between;align-items:center;margin:2px 0 8px}
+ h3{margin:0;font-size:15px}
+ .cpy{background:#334155;color:#e2e8f0;border:0;border-radius:8px;padding:4px 12px;font-size:12px;font-weight:600;cursor:pointer}
+ .cpy:hover{background:#475569}.cpy.ok{background:#065f46;color:#d1fae5}
 </style></head><body>
 <header>🔔 Fermax MEET SIP — sonda de registro</header>
 <div class=wrap>
- <div class=card><h3>Cuentas</h3><div id=accs>…</div></div>
- <div class=card><h3>Llamadas recibidas</h3><div id=calls><small>ninguna todavía</small></div></div>
- <div class=card><h3>Nube (discovery)</h3><pre id=disc><small>—</small></pre></div>
- <div class=card><h3>Log</h3><pre id=log></pre></div>
+ <div class=card><div class=hd><h3>Cuentas</h3><button class=cpy onclick="cp('accs',this)">Copiar</button></div><div id=accs>…</div></div>
+ <div class=card><div class=hd><h3>Llamadas recibidas</h3><button class=cpy onclick="cp('calls',this)">Copiar</button></div><div id=calls><small>ninguna todavía</small></div></div>
+ <div class=card><div class=hd><h3>Nube (discovery)</h3><button class=cpy onclick="cp('disc',this)">Copiar</button></div><pre id=disc><small>—</small></pre></div>
+ <div class=card><div class=hd><h3>Log</h3><button class=cpy onclick="cp('log',this)">Copiar</button></div><pre id=log></pre></div>
 </div>
 <script>
+function cp(id,btn){
+ var t=document.getElementById(id).innerText;
+ var done=function(){var o=btn.textContent;btn.textContent='¡Copiado!';btn.classList.add('ok');setTimeout(function(){btn.textContent=o;btn.classList.remove('ok')},1200)};
+ if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(done,function(){fb(t,done)})}else{fb(t,done)}
+}
+function fb(t,done){var a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();try{document.execCommand('copy')}catch(e){}document.body.removeChild(a);done()}
 async function tick(){
  try{const r=await fetch('status');const d=await r.json();
   document.getElementById('accs').innerHTML=Object.entries(d.accounts).map(([n,a])=>{

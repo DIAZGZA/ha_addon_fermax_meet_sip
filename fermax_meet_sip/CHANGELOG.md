@@ -1,5 +1,8 @@
 # Cambios
 
+## 0.2.6
+- Botón **Copiar** en cada apartado del panel (Cuentas, Llamadas, Nube discovery, Log) para enviar el contenido más fácil.
+
 ## 0.2.5
 - Captura el **mensaje del error** (`detail`) de las respuestas 4xx en `attempts`/`cred_attempts`, para leer qué parámetro pide realmente el endpoint `/home` (daba 400 sin pista).
 
