@@ -422,17 +422,22 @@ async def open_door(base, token, home_id, contact_id, relay, verify_tls,
     Para en el primer método que NO dé 404/405 (para no abrir dos veces).
     Devuelve (status, texto, 'METODO ruta')."""
     base = base.rstrip("/")
-    path = "/meetme-home/api/v1/home/open-door"
     body = {"homeId": home_id, "contactId": contact_id, "relay": relay}
     params = {"homeId": home_id, "contactId": contact_id, "relay": relay}
-    # POST da 405 en esa ruta => el verbo literal es otro; GET es el candidato.
-    # PUT/PATCH sin segmento literal caen en /home/{homeId} (400 'Failed to convert').
-    # orden: GET (parámetros) -> PUT -> PATCH; ignoramos ese 400 de colisión de ruta.
-    attempts = [("GET", False), ("PUT", True), ("PATCH", True)]
-    last = (405, "sin método aceptado", None)
+    # El abrir-puerta cuelga del API de 'call' (manageUnlockHome ~ /call, etiquetas
+    # call_ringing_label_door_opened). Probamos rutas acotadas bajo /call/ en una
+    # sola pulsación; paramos en la primera que NO sea 404/405/colisión.
+    attempts = [
+        ("POST", "/meetme-home/api/v1/call/open-door", True),
+        ("POST", "/meetme-home/api/v1/call/opendoor", True),
+        ("POST", "/meetme-home/api/v1/call/door", True),
+        ("POST", "/meetme-home/api/v1/call/unlock", True),
+        ("GET",  "/meetme-home/api/v1/call/open-door", False),
+    ]
+    last = (404, "ninguna ruta de open-door aceptada", None)
     try:
         async with _client(verify_tls) as s:
-            for method, send_body in attempts:
+            for method, path, send_body in attempts:
                 kw = {"headers": _auth(token, with_ct=send_body)}
                 if send_body:
                     kw["data"] = json.dumps(body)
@@ -441,8 +446,7 @@ async def open_door(base, token, home_id, contact_id, relay, verify_tls,
                 async with s.request(method, base + path, **kw) as r:
                     t = await r.text()
                     logger("debug", f"open-door {method} {path} -> {r.status} {t[:140]}")
-                    # colisión con /home/{homeId}: no es la ruta correcta, seguir
-                    collision = "convert 'homeId'" in t or "No static resource" in t
+                    collision = "convert '" in t or "No static resource" in t
                     if r.status not in (404, 405) and not collision:
                         return r.status, t[:300], f"{method} {path}"
                     last = (r.status, t[:300], f"{method} {path}")

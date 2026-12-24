@@ -1,5 +1,9 @@
 # Cambios
 
+## 0.3.3
+- **Abrir puerta**: confirmado que NO es un REST bajo `/home` (chocaba con `/home/{id}`) ni una pantalla Flutter (`/open-door`, `/call` son rutas de pantalla). El abrir-puerta cuelga del **API de call**; ahora se prueban rutas acotadas bajo `/meetme-home/api/v1/call/` (open-door, opendoor, door, unlock) en una sola pulsación.
+- Panel: la fila de cada contacto muestra solo **Llamar** y **Abrir puerta** (placas). Mute/Vídeo/Colgar pasan a la pantalla de llamada (v0.4).
+
 ## 0.3.2
 - **Abrir puerta**: el `400 "Failed to convert 'homeId'"` revela que PUT/PATCH caían en la ruta genérica `/home/{homeId}`. El verbo correcto es **GET** con parámetros. Ahora se prueba **GET primero** y se ignoran los 400 de colisión de ruta.
 

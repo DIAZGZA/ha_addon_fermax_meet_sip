@@ -666,9 +666,7 @@ async function loadContacts(){
  if(!CONTS.length){box.innerHTML='<small>sin contactos (activa el modo nube con tu email y contraseña)</small>';return}
  box.innerHTML=CONTS.map(function(c,i){
   var b='<button class=act data-i='+i+' data-a=call>Llamar</button>';
-  if(c.placa){b+='<button class="act door" data-i='+i+' data-a=open>Abrir puerta</button>';
-              b+='<button class=act data-i='+i+' data-a=video>Vídeo</button>';}
-  b+='<button class="act hang" data-i='+i+' data-a=hang>Colgar</button>';
+  if(c.placa){b+='<button class="act door" data-i='+i+' data-a=open>Abrir puerta</button>';}
   var tag=c.placa?'placa':esc(c.type||'usuario');
   return '<div class=acc><div><b>'+esc(c.name)+'</b><br><small>'+esc(c.license||'')+' · '+tag+'</small></div><div class=actions>'+b+'</div></div>';
  }).join('');
@@ -685,7 +683,7 @@ async function act(btn){
   }catch(e){btn.textContent='✗ red'}
   setTimeout(function(){btn.textContent=o;btn.disabled=false},2500);
  }else{
-  alert({call:'Llamar',video:'Vídeo',hang:'Colgar'}[a]+': disponible en la v0.4 (motor de audio/vídeo).');
+  alert('Llamar (y en la llamada: mute, vídeo, abrir, colgar) llega en la v0.4 (motor de media).');
  }
 }
 
