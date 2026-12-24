@@ -1,5 +1,14 @@
 # Cambios
 
+## 0.3.0
+- **Panel de Contactos**: lista tus placas y usuarios obtenidos de la nube.
+  - Placas de calle: botones **Llamar · Abrir puerta · Vídeo · Colgar**.
+  - Usuarios / conserjería: botones **Llamar · Colgar**.
+- **Abrir puerta por REST** (`/open-door`): funciona ya, no hace falta estar en llamada. Puedes abrir desde el panel.
+- **Aviso de llamada entrante**: al recibir una llamada, el panel muestra automáticamente una pantalla **"Atender llamada de (placa/usuario)"** con **Atender / Rechazar**, identificando quién llama por tu lista de contactos.
+- El evento `fermax_meet_call` ahora incluye `caller` y `kind` (placa/usuario) para poder **auto-abrir el panel** en una pantalla con una automatización de Home Assistant.
+- *Nota de alcance:* **Llamar / Vídeo / Atender con audio y vídeo** llegan en la **v0.4** (motor de media: recibir el SRTP/H.264 de la placa y republicarlo por WebRTC).
+
 ## 0.2.9
 - **Registro SIP funcionando** (REGISTRADO/200) con las credenciales obtenidas de la nube.
 - Privacidad: el volcado *discovery* oculta también `ha1` y `session_state` (son credenciales/identificadores de sesión).

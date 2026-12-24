@@ -31,6 +31,8 @@ import time
 from datetime import datetime, timezone
 from urllib.parse import quote
 
+import fermax_cloud
+
 try:
     from aiohttp import web
 except Exception:  # pragma: no cover
@@ -149,7 +151,12 @@ STATE = {
     "calls": [],      # lista de llamadas recibidas (más reciente primero)
     "log": [],        # líneas de log recientes
     "discovery": {},  # estructura (sin secretos) de la respuesta de la nube
+    "contacts": [],   # contactos (placas/usuarios) para llamar/abrir
+    "ringing": None,  # llamada entrante en curso (para el aviso del panel)
 }
+
+# configuración de nube para acciones del panel (abrir puerta, etc.)
+CLOUD = {"ready": False}
 
 
 def log(level, msg, want="info"):
@@ -357,10 +364,15 @@ class SipAccount:
             return
         if method == "INVITE":
             frm = get_header(headers, "From") or ""
+            display, user = parse_caller(frm)
+            caller, kind = resolve_caller(display, user)
+            call_id = get_header(headers, "Call-ID") or ""
             call = {
                 "time": now_iso(),
                 "account": self.name,
                 "from": frm,
+                "caller": caller,
+                "kind": kind,            # 'placa' | 'usuario'
                 "to": get_header(headers, "To") or "",
                 "has_video": "m=video" in body,
                 "has_audio": "m=audio" in body,
@@ -368,20 +380,25 @@ class SipAccount:
             }
             STATE["calls"].insert(0, call)
             del STATE["calls"][50:]
-            log("info", f"[{self.name}] *** LLAMADA ENTRANTE *** de {frm} "
+            # llamada entrante activa -> el panel mostrará "Atender llamada de …"
+            STATE["ringing"] = {
+                "caller": caller, "kind": kind, "account": self.name,
+                "has_video": call["has_video"], "has_audio": call["has_audio"],
+                "call_id": call_id, "time": call["time"],
+            }
+            log("info", f"[{self.name}] *** LLAMADA ENTRANTE *** de {caller} ({kind}) "
                         f"(audio={call['has_audio']} video={call['has_video']})")
             await ha_fire_event("fermax_meet_call", {
-                "account": self.name, "from": frm,
+                "account": self.name, "from": frm, "caller": caller, "kind": kind,
                 "has_video": call["has_video"], "has_audio": call["has_audio"],
             })
-            if self.answer_mode == "ring":
-                await self._respond(start, headers, 180, "Ringing")
-            else:
-                # observe: no interferir, responder "no disponible"
-                await self._respond(start, headers, 480, "Temporarily Unavailable")
+            # respondemos 180 Ringing: la llamada sigue sonando (también en el móvil)
+            # mientras el panel muestra el aviso. Atender/colgar con audio/vídeo = v0.4.
+            await self._respond(start, headers, 180, "Ringing")
             return
         if method in ("CANCEL", "BYE"):
             await self._respond(start, headers, 200, "OK")
+            STATE["ringing"] = None      # se acabó la llamada entrante
             if method == "BYE":
                 log("info", f"[{self.name}] llamada finalizada (BYE)")
             return
@@ -541,6 +558,38 @@ def code_is_provisional(start):
         return False
 
 
+def parse_caller(frm):
+    """Extrae (nombre_mostrado, usuario/licencia) de una cabecera From."""
+    display = ""
+    if '"' in frm:
+        try:
+            display = frm.split('"', 2)[1]
+        except Exception:
+            display = ""
+    user = ""
+    low = frm.lower()
+    i = low.find("sip:")
+    if i >= 0:
+        rest = frm[i + 4:]
+        for sep in ("@", ">", ";", " "):
+            j = rest.find(sep)
+            if j >= 0:
+                rest = rest[:j]
+        user = rest.strip()
+    return display.strip(), user
+
+
+def resolve_caller(display, user):
+    """Devuelve (nombre, tipo) identificando al que llama con la lista de contactos.
+    tipo = 'placa' | 'usuario'."""
+    for c in STATE.get("contacts", []):
+        if user and str(c.get("license")) == str(user):
+            return (c.get("name") or display or user,
+                    "placa" if c.get("placa") else "usuario")
+    name = display or user or "desconocido"
+    return name, "usuario"
+
+
 # ---------------------------------------------------------------------------
 # Panel web (ingress)
 # ---------------------------------------------------------------------------
@@ -564,10 +613,38 @@ PANEL = """<!doctype html><html lang=es><head><meta charset=utf-8>
  h3{margin:0;font-size:15px}
  .cpy{background:#334155;color:#e2e8f0;border:0;border-radius:8px;padding:4px 12px;font-size:12px;font-weight:600;cursor:pointer}
  .cpy:hover{background:#475569}.cpy.ok{background:#065f46;color:#d1fae5}
+ .actions{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+ .act{background:#334155;color:#e2e8f0;border:0;border-radius:8px;padding:5px 11px;font-size:12px;font-weight:600;cursor:pointer}
+ .act:hover{background:#475569}.act:disabled{opacity:.5;cursor:default}
+ .act.door{background:#1d4ed8}.act.door:hover{background:#2563eb}
+ .act.hang{background:#7f1d1d}.act.hang:hover{background:#991b1b}
+ #ring{display:none;position:fixed;inset:0;background:rgba(2,6,23,.92);z-index:50;
+   align-items:center;justify-content:center}
+ #ring.on{display:flex}
+ .rbox{background:#1e293b;border:1px solid #334155;border-radius:16px;padding:28px 26px;
+   text-align:center;max-width:380px;width:90%;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+ .rbox .ic{font-size:46px;animation:shake 1s infinite}
+ @keyframes shake{0%,100%{transform:rotate(0)}25%{transform:rotate(12deg)}75%{transform:rotate(-12deg)}}
+ .rbox h2{margin:10px 0 2px;font-size:22px}
+ .rbox .sub{color:#94a3b8;font-size:13px;margin-bottom:20px}
+ .rbtns{display:flex;gap:12px;justify-content:center}
+ .rbtn{border:0;border-radius:40px;padding:12px 22px;font-size:15px;font-weight:700;cursor:pointer;color:#fff}
+ .rbtn.ans{background:#16a34a}.rbtn.ans:hover{background:#22c55e}
+ .rbtn.rej{background:#dc2626}.rbtn.rej:hover{background:#ef4444}
 </style></head><body>
+<div id=ring><div class=rbox>
+ <div class=ic>📞</div>
+ <h2 id=rtitle>Llamada entrante</h2>
+ <div class=sub id=rsub></div>
+ <div class=rbtns>
+  <button class="rbtn ans" onclick="atender()">Atender</button>
+  <button class="rbtn rej" onclick="rechazar()">Rechazar</button>
+ </div>
+</div></div>
 <header>🔔 Fermax MEET SIP — sonda de registro</header>
 <div class=wrap>
  <div class=card><div class=hd><h3>Cuentas</h3><button class=cpy onclick="cp('accs',this)">Copiar</button></div><div id=accs>…</div></div>
+ <div class=card><div class=hd><h3>Contactos</h3><button class=cpy onclick="cp('conts',this)">Copiar</button></div><div id=conts><small>—</small></div></div>
  <div class=card><div class=hd><h3>Llamadas recibidas</h3><button class=cpy onclick="cp('calls',this)">Copiar</button></div><div id=calls><small>ninguna todavía</small></div></div>
  <div class=card><div class=hd><h3>Nube (discovery)</h3><button class=cpy onclick="cp('disc',this)">Copiar</button></div><pre id=disc><small>—</small></pre></div>
  <div class=card><div class=hd><h3>Log</h3><button class=cpy onclick="cp('log',this)">Copiar</button></div><pre id=log></pre></div>
@@ -579,6 +656,55 @@ function cp(id,btn){
  if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(done,function(){fb(t,done)})}else{fb(t,done)}
 }
 function fb(t,done){var a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();try{document.execCommand('copy')}catch(e){}document.body.removeChild(a);done()}
+function esc(s){return String(s==null?'':s).replace(/[&<>\"]/g,function(m){return{'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;'}[m]})}
+
+// ---- contactos (placas / usuarios) ----
+var CONTS=[];
+async function loadContacts(){
+ try{const r=await fetch('contacts');CONTS=await r.json();}catch(e){CONTS=[]}
+ var box=document.getElementById('conts');
+ if(!CONTS.length){box.innerHTML='<small>sin contactos (activa el modo nube con tu email y contraseña)</small>';return}
+ box.innerHTML=CONTS.map(function(c,i){
+  var b='<button class=act data-i='+i+' data-a=call>Llamar</button>';
+  if(c.placa){b+='<button class="act door" data-i='+i+' data-a=open>Abrir puerta</button>';
+              b+='<button class=act data-i='+i+' data-a=video>Vídeo</button>';}
+  b+='<button class="act hang" data-i='+i+' data-a=hang>Colgar</button>';
+  var tag=c.placa?'placa':esc(c.type||'usuario');
+  return '<div class=acc><div><b>'+esc(c.name)+'</b><br><small>'+esc(c.license||'')+' · '+tag+'</small></div><div class=actions>'+b+'</div></div>';
+ }).join('');
+ var btns=box.querySelectorAll('[data-a]');
+ for(var k=0;k<btns.length;k++){btns[k].onclick=function(){act(this)}}
+}
+async function act(btn){
+ var c=CONTS[+btn.dataset.i],a=btn.dataset.a;
+ if(a=='open'){
+  var o=btn.textContent;btn.disabled=true;btn.textContent='…';
+  try{const r=await fetch('open',{method:'POST',headers:{'Content-Type':'application/json'},
+       body:JSON.stringify({home_id:c.home_id,contact_id:c.contact_id})});
+   const d=await r.json();btn.textContent=d.ok?'✓ Abierta':('✗ '+(d.status||'err'));
+  }catch(e){btn.textContent='✗ red'}
+  setTimeout(function(){btn.textContent=o;btn.disabled=false},2500);
+ }else{
+  alert({call:'Llamar',video:'Vídeo',hang:'Colgar'}[a]+': disponible en la v0.4 (motor de audio/vídeo).');
+ }
+}
+
+// ---- aviso de llamada entrante ----
+function showRing(rg){
+ var box=document.getElementById('ring');
+ if(rg){
+  var t=Date.parse(rg.time);
+  if(t&&(Date.now()-t)>90000){box.classList.remove('on');return}  // caducada
+  document.getElementById('rtitle').textContent='Atender llamada de '+(rg.caller||'desconocido');
+  document.getElementById('rsub').textContent=(rg.kind=='placa'?'Placa de calle':'Usuario')+
+    (rg.has_video?' · con vídeo':'')+' · '+(rg.account||'');
+  box.classList.add('on');
+ }else{box.classList.remove('on')}
+}
+function atender(){alert('Atender: la comunicación con audio y vídeo llega en la v0.4 (motor de media).');}
+function rechazar(){document.getElementById('ring').classList.remove('on');
+ fetch('dismiss',{method:'POST'}).catch(function(){});}
+
 async function tick(){
  try{const r=await fetch('status');const d=await r.json();
   document.getElementById('accs').innerHTML=Object.entries(d.accounts).map(([n,a])=>{
@@ -587,14 +713,15 @@ async function tick(){
           `<div style=text-align:right><span class="b ${c}">${a.status}</span><br><small>${a.detail||''}</small></div></div>`;
   }).join('')||'<small>sin cuentas configuradas</small>';
   document.getElementById('calls').innerHTML=(d.calls.length?d.calls.map(c=>
-   `<div class=call><b>${c.account}</b> · ${c.time}<br><small>${c.from}</small>`+
+   `<div class=call><b>${esc(c.caller||c.account)}</b> <small>(${c.kind||'—'})</small> · ${c.time}`+
    ` <small>[audio:${c.has_audio?'sí':'no'} vídeo:${c.has_video?'sí':'no'}]</small></div>`).join('')
    :'<small>ninguna todavía</small>');
+  showRing(d.ringing);
   document.getElementById('disc').textContent=d.discovery&&Object.keys(d.discovery).length?JSON.stringify(d.discovery,null,1):'—';
   document.getElementById('log').textContent=d.log.slice(0,80).join('\\n');
  }catch(e){}
 }
-tick();setInterval(tick,2000);
+loadContacts();tick();setInterval(tick,2000);
 </script></body></html>"""
 
 
@@ -609,8 +736,41 @@ async def start_panel():
     async def status(_):
         return web.json_response(STATE)
 
+    async def contacts(_):
+        return web.json_response(STATE.get("contacts", []))
+
+    async def open_door_route(request):
+        if not CLOUD.get("ready"):
+            return web.json_response({"ok": False, "error": "nube no configurada"}, status=400)
+        try:
+            data = await request.json()
+        except Exception:
+            data = {}
+        home_id = data.get("home_id")
+        contact_id = data.get("contact_id")
+        relay = data.get("relay", "MAIN")
+        if not home_id or not contact_id:
+            return web.json_response({"ok": False, "error": "faltan home_id/contact_id"}, status=400)
+        token = await fermax_cloud.login(CLOUD["base"], CLOUD["email"],
+                                         CLOUD["password"], CLOUD["verify_tls"], log)
+        if not token:
+            return web.json_response({"ok": False, "error": "login falló"}, status=502)
+        st, body, path = await fermax_cloud.open_door(
+            CLOUD["base"], token, home_id, contact_id, relay, CLOUD["verify_tls"], log)
+        ok = 200 <= st < 300
+        log("info" if ok else "warn",
+            f"Abrir puerta contacto={contact_id} relay={relay} -> {st} ({path})")
+        return web.json_response({"ok": ok, "status": st, "detail": body[:200], "path": path})
+
+    async def dismiss(_):
+        STATE["ringing"] = None
+        return web.json_response({"ok": True})
+
     app.router.add_get("/", index)
     app.router.add_get("/status", status)
+    app.router.add_get("/contacts", contacts)
+    app.router.add_post("/open", open_door_route)
+    app.router.add_post("/dismiss", dismiss)
     runner = web.AppRunner(app)
     await runner.setup()
     site = web.TCPSite(runner, "0.0.0.0", 8099)
@@ -634,7 +794,6 @@ async def main():
 
     # --- modo nube: login con email+contraseña y obtener credenciales SIP ---
     if email and password:
-        import fermax_cloud
         log("info", f"Modo nube: login de {email} en {api_base}")
         cloud_accounts, discovery = await fermax_cloud.login_and_discover(
             api_base, email, password, verify_tls, log)
@@ -646,6 +805,12 @@ async def main():
             accounts.append(ca)
         if not cloud_accounts:
             log("warn", "La nube no devolvió credenciales SIP. Revisa 'discovery' en el panel.")
+        # guarda config y contactos para las acciones del panel (abrir puerta…)
+        CLOUD.update({"base": api_base, "email": email, "password": password,
+                      "verify_tls": verify_tls})
+        STATE["contacts"] = fermax_cloud.contacts_summary(fermax_cloud.LAST_HOMES)
+        CLOUD["ready"] = True
+        log("info", f"Contactos cargados: {len(STATE['contacts'])}")
 
     tasks = []
     for cfg in accounts:

@@ -30,7 +30,16 @@ UA = "MeetMe/2.3.4 (HomeAssistant; interoperabilidad)"
 
 LOGIN_PATH = "/meetme-user/api/v1/user/login"
 REFRESH_PATH = "/meetme-user/api/v1/user/refresh"
+USER_PATH = "/meetme-user/api/v1/user"
+HOMES_USER_PATH = "/meetme-home/api/v1/home/user"   # ?userid=<uuid>
+OPEN_DOOR_PATHS = [
+    "/meetme-home/api/v1/home/open-door",
+    "/meetme-home/api/v1/open-door",
+]
 HOMES_PATHS = ["/meetme-home/api/v1/homes/", "/meetme-home/api/v1/home/"]
+
+# última lista de casas obtenida (para contactos/abrir puerta desde el panel)
+LAST_HOMES = []
 
 
 def _first(d, *keys, default=None):
@@ -308,6 +317,10 @@ async def login_and_discover(base, email, password, verify_tls, logger):
                     if found:
                         break
 
+        # guarda las casas para el panel (contactos / abrir puerta)
+        LAST_HOMES.clear()
+        LAST_HOMES.extend(homes)
+
         discovery = {
             "login_ok": True,
             "token_type": token_type,
@@ -325,3 +338,128 @@ async def login_and_discover(base, email, password, verify_tls, logger):
         else:
             logger("info", f"Credenciales SIP encontradas: {len(accounts)}")
         return accounts, discovery
+
+
+# ---------------------------------------------------------------------------
+# Helpers de alto nivel (token + abrir puerta) para acciones del panel
+# ---------------------------------------------------------------------------
+def _ssl_ctx(verify_tls):
+    import ssl as _ssl
+    if verify_tls:
+        return None
+    c = _ssl.create_default_context()
+    c.check_hostname = False
+    c.verify_mode = _ssl.CERT_NONE
+    return c
+
+
+def _client(verify_tls):
+    ctx = _ssl_ctx(verify_tls)
+    conn = aiohttp.TCPConnector(ssl=ctx) if ctx else None
+    return aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=25), connector=conn)
+
+
+def _auth(token, with_ct=False):
+    h = {"User-Agent": UA, "Accept": "application/json",
+         "Authorization": f"Bearer {token}"}
+    if with_ct:
+        h["Content-Type"] = "application/json"
+    return h
+
+
+async def login(base, email, password, verify_tls, logger=lambda *a: None):
+    """Devuelve el accessToken (JWT) o None."""
+    base = base.rstrip("/")
+    try:
+        async with _client(verify_tls) as s:
+            async with s.post(base + LOGIN_PATH,
+                              data=json.dumps({"email": email, "password": password}),
+                              headers={"User-Agent": UA, "Accept": "application/json",
+                                       "Content-Type": "application/json"}) as r:
+                t = await r.text()
+                if r.status not in (200, 201):
+                    logger("error", f"Login HTTP {r.status}")
+                    return None
+                access, _ = extract_token(json.loads(t))
+                return access
+    except Exception as e:
+        logger("error", f"Login error: {e}")
+        return None
+
+
+async def get_user_uuid(base, token, verify_tls):
+    try:
+        async with _client(verify_tls) as s:
+            async with s.get(base.rstrip("/") + USER_PATH, headers=_auth(token)) as r:
+                if r.status == 200:
+                    u = await r.json()
+                    return u.get("uuid") or u.get("id")
+    except Exception:
+        pass
+    return None
+
+
+async def get_homes(base, token, uuid, verify_tls):
+    try:
+        async with _client(verify_tls) as s:
+            url = base.rstrip("/") + HOMES_USER_PATH + f"?userid={uuid}"
+            async with s.get(url, headers=_auth(token)) as r:
+                if r.status == 200:
+                    homes = _as_list(await r.json())
+                    LAST_HOMES.clear()
+                    LAST_HOMES.extend(homes)
+                    return homes
+    except Exception:
+        pass
+    return []
+
+
+async def open_door(base, token, home_id, contact_id, relay, verify_tls,
+                    logger=lambda *a: None):
+    """POST para abrir la puerta de un contacto. Prueba las rutas conocidas y para
+    en la primera que no sea 404/405 (para no abrir dos veces). Cuerpo:
+    {homeId, contactId, relay}. Devuelve (status, texto, ruta)."""
+    body = {"homeId": home_id, "contactId": contact_id, "relay": relay}
+    base = base.rstrip("/")
+    paths = list(OPEN_DOOR_PATHS) + [f"/meetme-home/api/v1/home/{home_id}/open-door"]
+    try:
+        async with _client(verify_tls) as s:
+            for p in paths:
+                async with s.post(base + p, data=json.dumps(body),
+                                  headers=_auth(token, True)) as r:
+                    t = await r.text()
+                    logger("debug", f"open-door {p} -> {r.status} {t[:120]}")
+                    if r.status not in (404, 405):
+                        return r.status, t[:300], p
+    except Exception as e:
+        return -1, str(e), None
+    return 404, "ninguna ruta de open-door respondió", None
+
+
+def is_placa(contact):
+    """Un contacto es 'placa' (puerta de calle con cámara) si no es conserjería/usuario."""
+    t = str(_first(contact, "type", default="")).upper()
+    dev = str(_first(contact, "sipDevice", "device", default="")).upper()
+    if t in ("CONCIERGE", "USER", "GUEST"):
+        return False
+    # door stations
+    return t in ("HOME", "PANEL", "OUTDOOR", "DOOR", "BLOCK") or dev in ("PANEL", "OUTDOOR")
+
+
+def contacts_summary(homes):
+    """Lista de contactos sin secretos para el panel: id, nombre, licencia, tipo, placa."""
+    out = []
+    for h in homes if isinstance(homes, list) else []:
+        home_id = _first(h, "uuid", "homeId", "id")
+        home_tag = _first(h, "tag", "name", default="")
+        for c in (h.get("contacts") or []):
+            out.append({
+                "home_id": home_id,
+                "home_tag": home_tag,
+                "contact_id": _first(c, "id", "contactId", "uuid"),
+                "name": _first(c, "tag", "name", "license", default="contacto"),
+                "license": _first(c, "license", "sipLicense", default=""),
+                "type": _first(c, "type", default=""),
+                "placa": is_placa(c),
+            })
+    return out
