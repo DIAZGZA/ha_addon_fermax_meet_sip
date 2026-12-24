@@ -1,5 +1,8 @@
 # Cambios
 
+## 0.2.3
+- Confirmado que **`Bearer` es el auth correcto** (el 404 "No static resource" indica token aceptado pero ruta incorrecta). El add-on ahora **prueba los endpoints candidatos con Bearer** (`/home`, `/home/user`, `/contacts`, `/user`, `/device`…) y **vuelca en discovery** cuáles devuelven 200 y su contenido (sin secretos), para localizar dónde vienen las credenciales SIP.
+
 ## 0.2.2
 - **Arreglo clave:** el `accessToken` del login viene **anidado** (p. ej. `token.accessToken`); antes se cogía el objeto entero y se enviaba `Bearer <dict>` → de ahí el **401** en `/homes/` (y un crash al loguear). Ahora se busca el token recursivamente. Esto debería desbloquear la obtención de credenciales SIP.
 

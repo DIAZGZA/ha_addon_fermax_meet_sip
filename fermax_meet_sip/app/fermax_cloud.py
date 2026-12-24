@@ -203,58 +203,60 @@ async def login_and_discover(base, email, password, verify_tls, logger):
         logger("info", f"Login OK; token tipo={token_type} "
                        f"({access[:6]}…{access[-4:]} len={len(access)})")
 
-        # --- homes: probar varias formas de autenticación ---
+        # --- Bearer es el auth correcto; probamos los endpoints candidatos (GET) ---
         base_h = dict(headers)
         base_h.pop("Content-Type", None)  # GET sin body
-        variants = [
-            ("Bearer", {"Authorization": f"Bearer {access}"}),
-            ("raw-Authorization", {"Authorization": access}),
-            ("tokenType", {"Authorization": f"{token_type} {access}"}),
-            ("x-access-token", {"x-access-token": access}),
-            ("x-ota-api-token", {"x-ota-api-token": access, "Authorization": f"Bearer {access}"}),
-            ("token-header", {"token": access}),
+        base_h["Authorization"] = f"Bearer {access}"
+        candidates = [
+            "/meetme-home/api/v1/home",
+            "/meetme-home/api/v1/home/",
+            "/meetme-home/api/v1/home/user",
+            "/meetme-home/api/v1/homes",
+            "/meetme-home/api/v1/contacts",
+            "/meetme-home/api/v1/contacts/",
+            "/meetme-user/api/v1/user",
+            "/meetme-user/api/v1/user/",
+            "/meetme-user/api/v1/device",
+            "/meetme-home/api/v2/calls/registry/",
         ]
-        homes_js = None
-        used_path = None
-        used_variant = None
         attempts = []
-        for path in HOMES_PATHS:
-            for vname, vheaders in variants:
-                h = dict(base_h)
-                h.update(vheaders)
-                try:
-                    async with s.get(base + path, headers=h) as r:
-                        t = await r.text()
-                        attempts.append(f"{path} [{vname}] -> {r.status}")
-                        if r.status == 200:
-                            homes_js = json.loads(t)
-                            used_path, used_variant = path, vname
-                            break
-                        logger("debug", f"GET {path} [{vname}] -> {r.status} {t[:120]}")
-                except Exception as e:
-                    attempts.append(f"{path} [{vname}] -> ERR {e}")
-            if homes_js is not None:
-                break
-        if homes_js is None:
-            logger("warn", "Homes 401/err con todas las variantes de auth")
-            out = {"homes": "no obtenidas", "login_ok": True,
-                   "token_type": token_type, "attempts": attempts}
-            out.update(login_struct)
-            return [], out
-        logger("info", f"Homes OK por {used_path} [{used_variant}]")
+        ok_bodies = {}   # path -> json
+        for path in candidates:
+            try:
+                async with s.get(base + path, headers=base_h) as r:
+                    t = await r.text()
+                    attempts.append(f"{path} -> {r.status}")
+                    logger("debug", f"GET {path} -> {r.status} {t[:100]}")
+                    if r.status == 200 and t.strip():
+                        try:
+                            ok_bodies[path] = json.loads(t)
+                        except Exception:
+                            ok_bodies[path] = {"_raw": t[:300]}
+            except Exception as e:
+                attempts.append(f"{path} -> ERR {e}")
 
-        homes = _as_list(homes_js)
+        # buscar credenciales SIP en cualquiera de las respuestas 200
         accounts = []
-        for h in homes:
-            acc = extract_sip_account(h)
-            if acc:
-                accounts.append(acc)
-        logger("info", f"Viviendas: {len(homes)}; con credenciales SIP: {len(accounts)}")
+        creds_from = None
+        for path, js2 in ok_bodies.items():
+            for item in _as_list(js2):
+                acc = extract_sip_account(item)
+                if acc and not any(a["sip_user"] == acc["sip_user"] for a in accounts):
+                    accounts.append(acc)
+                    creds_from = creds_from or path
+
         discovery = {
-            "homes_path": used_path,
-            "auth_variant": used_variant,
-            "home_count": len(homes),
+            "login_ok": True,
+            "token_type": token_type,
+            "attempts": attempts,
+            "endpoints_200": list(ok_bodies.keys()),
             "sip_accounts_found": len(accounts),
-            "sample_redacted": redact(homes[:3]),
+            "creds_from": creds_from,
+            "sample_redacted": {p: redact(js2) for p, js2 in list(ok_bodies.items())[:4]},
         }
+        if not accounts:
+            discovery.update(login_struct)
+            logger("warn", "Ningún endpoint 200 trajo credenciales SIP; revisa discovery")
+        else:
+            logger("info", f"Credenciales SIP encontradas: {len(accounts)} (de {creds_from})")
         return accounts, discovery

@@ -1,5 +1,5 @@
 name: "Fermax MEET SIP"
-version: "0.2.2"
+version: "0.2.3"
 slug: "fermax_meet_sip"
 description: "Pasarela SIP para recibir las llamadas de videoporteros Fermax MEET (app MeetMe) en Home Assistant. Fase 1: sonda de registro y detección de llamadas."
 url: "https://github.com/DIAZGZA/ha_addon_fermax_meet_sip"
