@@ -1,5 +1,8 @@
 # Cambios
 
+## 0.2.1
+- Diagnóstico del 401 en `/homes/`: prueba **varias formas de autenticación** (Bearer, token crudo, tokenType, x-access-token, cabecera token) y **vuelca la respuesta del login sin secretos** en el bloque *discovery* (puede incluir ya las casas/credenciales). Muestra el tipo de token y los intentos con su código HTTP.
+
 ## 0.2.0
 - **Modo nube (login con email + contraseña).** El add-on reproduce lo que hace la
   app oficial: inicia sesión en `meetmestream.fermax.io`

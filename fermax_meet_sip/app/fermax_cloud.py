@@ -176,30 +176,55 @@ async def login_and_discover(base, email, password, verify_tls, logger):
             logger("error", f"Login falló: {e}")
             return [], {"error": str(e)}
         access, refresh = extract_token(js)
+        login_struct = {"login_keys": list(js.keys()) if isinstance(js, dict) else None,
+                        "login_redacted": redact(js)}
         if not access:
             logger("error", "Login OK pero no encuentro accessToken; revisa discovery")
-            return [], {"login_keys": list(js.keys()) if isinstance(js, dict) else None,
-                        "login_redacted": redact(js)}
-        logger("info", "Login en la nube de Fermax: OK")
-        auth = dict(headers)
-        auth["Authorization"] = f"Bearer {access}"
+            return [], login_struct
+        token_type = _first(js if not isinstance(js.get("data"), dict) else js["data"],
+                            "tokenType", "token_type", default="Bearer")
+        logger("info", f"Login OK; token tipo={token_type} "
+                       f"({access[:6]}…{access[-4:]} len={len(access)})")
 
-        # --- homes ---
+        # --- homes: probar varias formas de autenticación ---
+        base_h = dict(headers)
+        base_h.pop("Content-Type", None)  # GET sin body
+        variants = [
+            ("Bearer", {"Authorization": f"Bearer {access}"}),
+            ("raw-Authorization", {"Authorization": access}),
+            ("tokenType", {"Authorization": f"{token_type} {access}"}),
+            ("x-access-token", {"x-access-token": access}),
+            ("x-ota-api-token", {"x-ota-api-token": access, "Authorization": f"Bearer {access}"}),
+            ("token-header", {"token": access}),
+        ]
         homes_js = None
         used_path = None
+        used_variant = None
+        attempts = []
         for path in HOMES_PATHS:
-            try:
-                async with s.get(base + path, headers=auth) as r:
-                    t = await r.text()
-                    if r.status == 200:
-                        homes_js = json.loads(t)
-                        used_path = path
-                        break
-                    logger("debug", f"GET {path} -> {r.status}")
-            except Exception as e:
-                logger("debug", f"GET {path} error: {e}")
+            for vname, vheaders in variants:
+                h = dict(base_h)
+                h.update(vheaders)
+                try:
+                    async with s.get(base + path, headers=h) as r:
+                        t = await r.text()
+                        attempts.append(f"{path} [{vname}] -> {r.status}")
+                        if r.status == 200:
+                            homes_js = json.loads(t)
+                            used_path, used_variant = path, vname
+                            break
+                        logger("debug", f"GET {path} [{vname}] -> {r.status} {t[:120]}")
+                except Exception as e:
+                    attempts.append(f"{path} [{vname}] -> ERR {e}")
+            if homes_js is not None:
+                break
         if homes_js is None:
-            return [], {"homes": "no obtenidas", "token": "ok"}
+            logger("warn", "Homes 401/err con todas las variantes de auth")
+            out = {"homes": "no obtenidas", "login_ok": True,
+                   "token_type": token_type, "attempts": attempts}
+            out.update(login_struct)
+            return [], out
+        logger("info", f"Homes OK por {used_path} [{used_variant}]")
 
         homes = _as_list(homes_js)
         accounts = []
@@ -210,6 +235,7 @@ async def login_and_discover(base, email, password, verify_tls, logger):
         logger("info", f"Viviendas: {len(homes)}; con credenciales SIP: {len(accounts)}")
         discovery = {
             "homes_path": used_path,
+            "auth_variant": used_variant,
             "home_count": len(homes),
             "sip_accounts_found": len(accounts),
             "sample_redacted": redact(homes[:3]),
