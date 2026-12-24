@@ -66,8 +66,9 @@ def _md5(s):
 
 
 def digest_response(user, password, realm, nonce, method, uri, qop=None,
-                    nc=None, cnonce=None, algorithm="MD5"):
-    ha1 = _md5(f"{user}:{realm}:{password}")
+                    nc=None, cnonce=None, algorithm="MD5", ha1=None):
+    if ha1 is None:
+        ha1 = _md5(f"{user}:{realm}:{password}")
     ha2 = _md5(f"{method}:{uri}")
     if qop in ("auth", "auth-int"):
         return _md5(f"{ha1}:{nonce}:{nc}:{cnonce}:{qop}:{ha2}")
@@ -185,12 +186,15 @@ class SipAccount:
         self.user = str(cfg.get("sip_user", "")).strip()
         self.password = str(cfg.get("sip_pass", ""))
         self.auth_user = str(cfg.get("auth_user") or self.user).strip()
+        # HA1 precalculado (MD5(user:realm:pass)); si está, autenticamos sin la clave
+        self.ha1 = str(cfg.get("ha1") or "").strip()
         self.answer_mode = answer_mode
         self.expires = int(expires)
         self.verify_tls = verify_tls
 
         # dominio de la identidad SIP (AOR/realm); puede diferir del host del proxy
         self.domain = str(cfg.get("domain") or self.server).strip()
+        self.realm = str(cfg.get("realm") or self.domain).strip()
         self.call_id = f"{rand_token(16)}@fermax-meet-sip"
         self.from_tag = rand_token(8)
         self.cseq = 0
@@ -258,18 +262,20 @@ class SipAccount:
         qop = challenge.get("qop")
         nonce = challenge.get("nonce", "")
         realm = challenge.get("realm", "")
+        # si tenemos HA1 y el realm del reto coincide con el nuestro, lo usamos
+        ha1 = self.ha1 if (self.ha1 and (not realm or realm == self.realm)) else None
         if qop:
             qop = qop.split(",")[0].strip()
             nc = "00000001"
             cnonce = rand_token(16)
             resp = digest_response(self.auth_user, self.password, realm, nonce,
-                                   method, uri, qop=qop, nc=nc, cnonce=cnonce)
+                                   method, uri, qop=qop, nc=nc, cnonce=cnonce, ha1=ha1)
             val = (f'Digest username="{self.auth_user}", realm="{realm}", '
                    f'nonce="{nonce}", uri="{uri}", response="{resp}", '
                    f'qop={qop}, nc={nc}, cnonce="{cnonce}", algorithm=MD5')
         else:
             resp = digest_response(self.auth_user, self.password, realm, nonce,
-                                   method, uri)
+                                   method, uri, ha1=ha1)
             val = (f'Digest username="{self.auth_user}", realm="{realm}", '
                    f'nonce="{nonce}", uri="{uri}", response="{resp}", algorithm=MD5')
         opaque = challenge.get("opaque")

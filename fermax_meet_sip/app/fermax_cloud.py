@@ -84,26 +84,29 @@ def _as_list(js):
 
 
 def extract_sip_account(home):
-    """De un objeto 'home' saca { name, sip_user, sip_pass, domain, server, port,
-    transport, home_id }. Devuelve None si no encuentra usuario/clave SIP."""
+    """De un objeto 'home' de MeetMe saca la cuenta SIP. Campos reales observados:
+    sipLicense (usuario), realm (dominio), ha1 (digest precalculado), password.
+    Devuelve None si no hay usuario ni forma de autenticar."""
     if not isinstance(home, dict):
         return None
-    # el bloque de credenciales puede venir anidado
     cred = None
-    for k in ("credentials", "sipCredentials", "sip", "account", "sipAccount"):
+    for k in ("credentials", "sipCredentials", "sip", "sipAccount"):
         v = home.get(k) or home.get(k.capitalize())
         if isinstance(v, dict):
             cred = v
             break
     src = cred or home
 
-    user = _first(src, "username", "user", "sipUsername", "sip_user", "login")
+    user = _first(src, "sipLicense", "username", "sipUsername", "sip_user", "login")
+    if isinstance(user, dict):
+        user = None
     pw = _first(src, "password", "pass", "sipPassword", "sip_pass", "secret")
-    domain = _first(src, "domain", "sipDomain", "realm", default="sip.fermax.com")
-    proxy = _first(src, "proxyDomain", "proxy", "host", "server", "outboundProxy",
+    ha1 = _first(src, "ha1")
+    domain = _first(src, "realm", "domain", "sipDomain", default="sip.fermax.com")
+    proxy = _first(src, "proxyDomain", "proxy", "outboundProxy", "host", "server",
                    default=domain)
     port = _first(src, "port", default=None)
-    typ = str(_first(src, "type", "transport", default="tls")).lower()
+    typ = str(_first(src, "transport", default="tls")).lower()
 
     # proxy puede venir como "sip.fermax.com:4443" o "tls:sip.fermax.com:4443"
     transport = "tls"
@@ -126,15 +129,17 @@ def extract_sip_account(home):
     if not port:
         port = 4443 if transport == "tls" else 5060
 
-    if not user or pw is None:
+    if not user or (pw is None and not ha1):
         return None
-    name = _first(home, "name", "alias", "homeName", "tag", default=str(user))
-    home_id = _first(home, "homeId", "id", "home_id", "HomeId")
+    name = _first(home, "tag", "name", "alias", "homeName", default=str(user))
+    home_id = _first(home, "uuid", "homeId", "id", "home_id", "HomeId")
     return {
         "name": str(name),
         "sip_user": str(user),
-        "sip_pass": str(pw),
+        "sip_pass": "" if pw is None else str(pw),
+        "ha1": str(ha1) if ha1 else "",
         "domain": str(domain),
+        "realm": str(domain),
         "server": str(server),
         "port": int(port),
         "transport": transport,
