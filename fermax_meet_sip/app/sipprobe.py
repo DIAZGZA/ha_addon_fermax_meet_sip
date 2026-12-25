@@ -706,6 +706,8 @@ class SipAccount:
             code = int(start.split()[1])
         except Exception:
             return
+        # log detallado de TODA respuesta a nuestra llamada (diagnóstico)
+        log("info", f"[{self.name}] <= {start} (cseq={cseq})")
         if "INVITE" not in cseq:
             return
         if code in (401, 407) and not o["auth_tried"]:

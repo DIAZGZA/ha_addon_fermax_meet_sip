@@ -1,5 +1,8 @@
 # Cambios
 
+## 0.4.1
+- **Log detallado de la llamada**: ahora se registra TODA respuesta SIP de la llamada saliente (100/180/183/200/4xx) con su CSeq, para diagnosticar por qué una placa no contesta. El `487` observado era respuesta a nuestro propio CANCEL (el INVITE sí llegaba).
+
 ## 0.4.0 — Motor de llamada (fase A)
 - **Llamar**: el botón de cada contacto inicia una **llamada SIP saliente** a la placa/usuario (INVITE con SDP de audio G.711 + vídeo H.264 sobre SRTP; autenticación digest con tu HA1).
 - **Pantalla de llamada** en el panel: estado (Llamando / Sonando / En llamada), **teclado DTMF** y **Colgar**.
