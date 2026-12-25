@@ -1,0 +1,183 @@
+"""
+Motor de media para Fermax MEET.
+
+La placa (vía el relay Asterisk de Fermax) manda su vídeo H.264 + audio PCMU por
+RTP **sin cifrar**. Este módulo:
+
+  1) Usa los sockets RTP de la llamada (los mismos que negoció el SDP).
+  2) Envía keepalive RTP al relay para abrir el NAT (Asterisk usa symmetric RTP:
+     devuelve el media a la dirección de origen de nuestros paquetes).
+  3) Reenvía el RTP entrante (audio+vídeo) a un ffmpeg local que produce **HLS**,
+     que el panel reproduce (ver y oír la placa).
+
+El habla de vuelta (audio nuestro -> placa) se añadirá después; por ahora
+mandamos silencio como keepalive.
+"""
+
+import asyncio
+import os
+import shutil
+import socket
+import struct
+
+
+def _free_udp_port():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+    finally:
+        s.close()
+
+
+class MediaSession:
+    def __init__(self, aud_sock, vid_sock, relay_ip, aport, vport, out_dir,
+                 logger, apt=0, vpt=102):
+        self.aud = aud_sock
+        self.vid = vid_sock
+        self.relay_ip = relay_ip
+        self.aport = aport
+        self.vport = vport
+        self.out_dir = out_dir
+        self.log = logger
+        self.apt = apt           # payload type audio (0 = PCMU)
+        self.vpt = vpt           # payload type vídeo (102 = H264)
+        self.proc = None
+        self.fwd = None
+        self.ka_task = None
+        self.running = False
+        self.la = None           # puerto local donde escucha ffmpeg (audio)
+        self.lv = None           # puerto local donde escucha ffmpeg (vídeo)
+        self._seq = 0
+        self._ts = 0
+        self._ssrc = 0x11AA22BB
+
+    def _sdp(self):
+        return (
+            "v=0\r\n"
+            "o=- 0 0 IN IP4 127.0.0.1\r\n"
+            "s=fermax\r\n"
+            "c=IN IP4 127.0.0.1\r\n"
+            "t=0 0\r\n"
+            f"m=audio {self.la} RTP/AVP {self.apt}\r\n"
+            f"a=rtpmap:{self.apt} PCMU/8000\r\n"
+            f"m=video {self.lv} RTP/AVP {self.vpt}\r\n"
+            f"a=rtpmap:{self.vpt} H264/90000\r\n"
+            f"a=fmtp:{self.vpt} packetization-mode=1\r\n"
+        )
+
+    async def start(self):
+        if not shutil.which("ffmpeg"):
+            self.log("warn", "media: ffmpeg no está instalado; no habrá vídeo")
+            return False
+        os.makedirs(self.out_dir, exist_ok=True)
+        for f in os.listdir(self.out_dir):
+            try:
+                os.remove(os.path.join(self.out_dir, f))
+            except Exception:
+                pass
+        self.la = _free_udp_port()
+        self.lv = _free_udp_port()
+        sdp_path = os.path.join(self.out_dir, "in.sdp")
+        with open(sdp_path, "w", encoding="utf-8") as fh:
+            fh.write(self._sdp())
+        self.fwd = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        cmd = [
+            "ffmpeg", "-hide_banner", "-loglevel", "error",
+            "-protocol_whitelist", "file,udp,rtp",
+            "-fflags", "nobuffer", "-flags", "low_delay",
+            "-use_wallclock_as_timestamps", "1",
+            "-i", sdp_path,
+            "-c:v", "copy", "-c:a", "aac", "-b:a", "64k", "-ar", "8000",
+            "-f", "hls", "-hls_time", "1", "-hls_list_size", "5",
+            "-hls_flags", "delete_segments+append_list+omit_endlist+independent_segments",
+            "-hls_segment_type", "mpegts",
+            os.path.join(self.out_dir, "stream.m3u8"),
+        ]
+        self.proc = await asyncio.create_subprocess_exec(
+            *cmd, stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+        self.running = True
+        loop = asyncio.get_event_loop()
+        try:
+            loop.add_reader(self.aud.fileno(), self._fwd, self.aud, True)
+            loop.add_reader(self.vid.fileno(), self._fwd, self.vid, False)
+        except (NotImplementedError, ValueError) as e:
+            self.log("warn", f"media: no se pudo leer el socket ({e})")
+        self.ka_task = asyncio.ensure_future(self._keepalive())
+        self.log("info", f"media: HLS en marcha (ffmpeg audio:{self.la} vídeo:{self.lv})")
+        return True
+
+    def _fwd(self, sock, is_audio):
+        try:
+            data = sock.recv(8192)
+        except (BlockingIOError, InterruptedError):
+            return
+        except Exception:
+            return
+        if not data or not self.fwd:
+            return
+        try:
+            self.fwd.sendto(data, ("127.0.0.1", self.la if is_audio else self.lv))
+        except Exception:
+            pass
+
+    async def _keepalive(self):
+        """Audio silencio cada 20 ms (abre NAT + mantiene el flujo); vídeo un
+        keepalive más espaciado para que Asterisk nos mande su vídeo."""
+        silence = b"\xff" * 160
+        n = 0
+        try:
+            while self.running:
+                self._seq = (self._seq + 1) & 0xFFFF
+                self._ts = (self._ts + 160) & 0xFFFFFFFF
+                hdr = struct.pack("!BBHII", 0x80, self.apt, self._seq, self._ts, self._ssrc)
+                try:
+                    if self.relay_ip and self.aport:
+                        self.aud.sendto(hdr + silence, (self.relay_ip, self.aport))
+                    if n % 25 == 0 and self.relay_ip and self.vport:
+                        vh = struct.pack("!BBHII", 0x80, self.vpt,
+                                         self._seq, self._ts, self._ssrc + 1)
+                        self.vid.sendto(vh, (self.relay_ip, self.vport))
+                except Exception:
+                    pass
+                n += 1
+                await asyncio.sleep(0.02)
+        except asyncio.CancelledError:
+            pass
+
+    def close(self):
+        """Cierre síncrono: quita los readers, para el keepalive y ffmpeg.
+        No cierra los sockets de la llamada (los cierra el que los creó)."""
+        if not self.running and not self.proc:
+            return
+        self.running = False
+        try:
+            loop = asyncio.get_event_loop()
+        except Exception:
+            loop = None
+        for s in (self.aud, self.vid):
+            try:
+                if loop:
+                    loop.remove_reader(s.fileno())
+            except Exception:
+                pass
+        if self.ka_task:
+            self.ka_task.cancel()
+            self.ka_task = None
+        if self.proc:
+            try:
+                self.proc.terminate()
+            except Exception:
+                pass
+            self.proc = None
+        if self.fwd:
+            try:
+                self.fwd.close()
+            except Exception:
+                pass
+            self.fwd = None
+        self.log("info", "media: detenida")
+
+    async def stop(self):
+        self.close()

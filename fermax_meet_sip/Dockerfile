@@ -3,7 +3,7 @@ FROM ${BUILD_FROM}
 
 ENV LANG=C.UTF-8 PYTHONUNBUFFERED=1
 
-RUN apk add --no-cache python3 py3-aiohttp ca-certificates
+RUN apk add --no-cache python3 py3-aiohttp ca-certificates ffmpeg
 
 COPY run.sh /run.sh
 COPY app /app

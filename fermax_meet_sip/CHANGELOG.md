@@ -1,5 +1,12 @@
 # Cambios
 
+## 0.5.0 — Vídeo y audio (pantalla de llamada)
+- **Motor de media**: al llamar a una placa, el add-on recibe el **vídeo H.264 + audio** que manda la placa (RTP sin cifrar vía el relay de Fermax) y lo reproduce en el panel como **HLS** (ffmpeg). NAT resuelto con keepalive RTP (symmetric RTP de Asterisk).
+- **Pantalla de llamada** con **vídeo en directo**, botón **Oír** (desmutear audio), **Abrir puerta** (principal) y enlace a **secundaria** (`unlock_sec`), y **Colgar**.
+- Oferta SDP simplificada a PCMU + H.264 en **RTP/AVP** (sin SRTP, como responde la placa).
+- Se incluye `ffmpeg` en la imagen y `hls.js` para reproducir en Chrome (en Safari/iOS va nativo).
+- *Pendiente v0.5.1:* **hablar** (audio nuestro → placa) y mostrar el vídeo también al **atender** una llamada entrante; opción de baja latencia por WebRTC.
+
 ## 0.4.4 — Abrir puerta (mensaje SIP)
 - **ABRIR PUERTA resuelto** según la documentación oficial de Fermax: en la app MeetMe la apertura es por **mensaje SIP** (no DTMF ni REST): `unlock_main` (relé principal) / `unlock_sec` (secundario). *(En la placa: Security Settings → Output Settings → Output1/2 → Trigger by SMS; por defecto desde firmware 5.8.)*
 - El botón **Abrir puerta** envía ahora un **SIP MESSAGE** con ese texto a la placa (con autenticación proxy). **No necesita llamada previa.**

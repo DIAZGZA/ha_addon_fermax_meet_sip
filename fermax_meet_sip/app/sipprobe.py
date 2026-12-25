@@ -34,11 +34,15 @@ from datetime import datetime, timezone
 from urllib.parse import quote
 
 import fermax_cloud
+import media as media_mod
 
 try:
     from aiohttp import web
 except Exception:  # pragma: no cover
     web = None
+
+# carpeta donde ffmpeg escribe el HLS que sirve el panel
+STREAM_DIR = "/tmp/fermax-stream"
 
 OPTIONS_PATH = "/data/options.json"
 SUPERVISOR_TOKEN = os.environ.get("SUPERVISOR_TOKEN", "")
@@ -219,6 +223,7 @@ class SipAccount:
         self.udp_transport = None
         self.out = None            # llamada saliente activa (dict de diálogo)
         self.msg = None            # MESSAGE de apertura de puerta pendiente
+        self.media = None          # MediaSession (vídeo/audio) de la llamada
         ACCOUNTS[self.name] = self
         self._state("INICIANDO", "")
 
@@ -563,20 +568,20 @@ class SipAccount:
         vid.setblocking(False)
         return aud, vid
 
-    def _sdp_offer(self, aport, vport, akey, vkey):
+    def _sdp_offer(self, aport, vport):
         ip = self.local_ip
         sess = int(time.time())
         return "\r\n".join([
             "v=0", f"o=- {sess} {sess} IN IP4 {ip}", "s=MeetMe",
             f"c=IN IP4 {ip}", "t=0 0",
-            f"m=audio {aport} RTP/SAVP 8 0 101",
-            "a=rtpmap:8 PCMA/8000", "a=rtpmap:0 PCMU/8000",
+            f"m=audio {aport} RTP/AVP 0 101",
+            "a=rtpmap:0 PCMU/8000",
             "a=rtpmap:101 telephone-event/8000", "a=fmtp:101 0-15",
-            f"a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:{akey}", "a=sendrecv",
-            f"m=video {vport} RTP/SAVP 102",
+            "a=sendrecv",
+            f"m=video {vport} RTP/AVP 102",
             "a=rtpmap:102 H264/90000",
             "a=fmtp:102 profile-level-id=42801F;packetization-mode=1",
-            f"a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:{vkey}", "a=recvonly", "",
+            "a=recvonly", "",
         ])
 
     def _build_invite(self, auth=None):
@@ -608,8 +613,6 @@ class SipAccount:
         if not self.writer and not self.udp_transport:
             return False, "cuenta no conectada"
         aud, vid = self._rtp_sockets()
-        akey = base64.b64encode(os.urandom(30)).decode()
-        vkey = base64.b64encode(os.urandom(30)).decode()
         self.cseq += 1
         self.out = {
             "call_id": f"{rand_token(16)}@fermax-meet-sip",
@@ -617,9 +620,9 @@ class SipAccount:
             "branch": "z9hG4bK" + rand_token(12),
             "ruri": f"sip:{target}@{self.domain}", "target": target,
             "state": "calling", "to": None, "auth_tried": False,
-            "aud": aud, "vid": vid, "started": now_iso(),
+            "aud": aud, "vid": vid, "started": now_iso(), "media_on": False,
             "invite_sdp": self._sdp_offer(aud.getsockname()[1],
-                                          vid.getsockname()[1], akey, vkey),
+                                          vid.getsockname()[1]),
         }
         self.out["remote_target"] = self.out["ruri"]
         await self._send(self._build_invite())
@@ -665,6 +668,32 @@ class SipAccount:
             "seq": random.randint(0, 30000), "ts": random.randint(0, 100000),
             "ssrc": random.randint(1, 2 ** 31 - 1),
         }
+
+    async def _start_media(self):
+        """Arranca el vídeo/audio (HLS) de la llamada en curso una sola vez."""
+        o = self.out
+        if not o or o.get("media_on"):
+            return
+        self._ensure_media()
+        m = o.get("media") or {}
+        if not m.get("ip") or not m.get("aport"):
+            return
+        o["media_on"] = True
+        self.media = media_mod.MediaSession(
+            o["aud"], o["vid"], m["ip"], m["aport"], m.get("vport"),
+            STREAM_DIR, log)
+        try:
+            await self.media.start()
+        except Exception as e:
+            log("warn", f"[{self.name}] media no arrancó: {e}")
+
+    async def _stop_media(self):
+        if self.media:
+            try:
+                await self.media.stop()
+            except Exception:
+                pass
+            self.media = None
 
     @staticmethod
     def _dtmf_event(d):
@@ -742,6 +771,12 @@ class SipAccount:
         o = self.out
         if not o:
             return
+        if self.media:                       # parar vídeo/audio antes de cerrar sockets
+            try:
+                self.media.close()
+            except Exception:
+                pass
+            self.media = None
         for k in ("aud", "vid"):
             try:
                 o[k].close()
@@ -812,6 +847,8 @@ class SipAccount:
         if 100 <= code < 200:
             o["state"] = ("sonando" if code == 180
                           else "media" if code == 183 else "progreso")
+            if code == 183:
+                await self._start_media()   # early media: ya hay vídeo/audio
             self._update_outcall()
             return
         if 200 <= code < 300:
@@ -824,6 +861,7 @@ class SipAccount:
             o["state"] = "en curso"
             log("info", f"[{self.name}] llamada CONTESTADA por {o['target']}")
             self._log_answer_sdp()
+            await self._start_media()
             self._update_outcall()
             return
         log("warn", f"[{self.name}] llamada rechazada: {start}")
@@ -986,21 +1024,20 @@ PANEL = """<!doctype html><html lang=es><head><meta charset=utf-8>
  .key:hover{background:#475569}
  .cstate{color:#93c5fd;font-size:14px;margin-bottom:4px}
  .hint{color:#94a3b8;font-size:12px;margin-top:6px}
-</style></head><body>
-<div id=callui><div class=rbox>
- <div class=ic>📹</div>
+ #cam{width:100%;max-width:380px;aspect-ratio:4/3;background:#000;border-radius:12px;margin:8px 0}
+ .rbox.call{max-width:440px}
+</style>
+<script src="vendor/hls.min.js"></script></head><body>
+<div id=callui><div class="rbox call">
  <h2 id=ctitle>Llamada</h2>
  <div class=cstate id=cstate></div>
- <div id=ckeys style=display:none>
-  <div class=hint>Para abrir la puerta, prueba el código DTMF de tu placa:</div>
-  <div class=keys>
-   <button class=key onclick="dtmf('1')">1</button><button class=key onclick="dtmf('2')">2</button><button class=key onclick="dtmf('3')">3</button>
-   <button class=key onclick="dtmf('4')">4</button><button class=key onclick="dtmf('5')">5</button><button class=key onclick="dtmf('6')">6</button>
-   <button class=key onclick="dtmf('7')">7</button><button class=key onclick="dtmf('8')">8</button><button class=key onclick="dtmf('9')">9</button>
-   <button class=key onclick="dtmf('*')">*</button><button class=key onclick="dtmf('0')">0</button><button class=key onclick="dtmf('#')">#</button>
-  </div>
+ <video id=cam autoplay playsinline muted></video>
+ <div class=rbtns>
+  <button class="rbtn ans" id=unmute onclick="unmuteCam()">🔇 Oír</button>
+  <button class="rbtn" style=background:#1d4ed8 id=opencall onclick="openDoorActive('MAIN')">Abrir puerta</button>
+  <button class="rbtn rej" onclick="hangcall()">Colgar</button>
  </div>
- <div class=rbtns><button class="rbtn rej" onclick="hangcall()">Colgar</button></div>
+ <div class=hint>¿Dos puertas? <a href="#" style=color:#93c5fd onclick="openDoorActive('SECONDARY');return false">Abrir secundaria</a></div>
 </div></div>
 <div id=ring><div class=rbox>
  <div class=ic>📞</div>
@@ -1062,16 +1099,41 @@ async function act(btn){
  if(a=='open'){await openDoor(c,'MAIN',btn);}   // mensaje SIP unlock_main
  else{await startCall(c.contact_id);}            // llamada SIP
 }
+var CAM=null,camUp=false,curTarget=null;
+function startCam(){
+ if(camUp)return;camUp=true;
+ var v=document.getElementById('cam'),src='stream/stream.m3u8';
+ if(window.Hls&&Hls.isSupported()){
+  CAM=new Hls({liveSyncDurationCount:2,manifestLoadingMaxRetry:10,manifestLoadingRetryDelay:1000,levelLoadingMaxRetry:10});
+  CAM.loadSource(src);CAM.attachMedia(v);
+  CAM.on(Hls.Events.MANIFEST_PARSED,function(){v.play().catch(function(){})});
+  CAM.on(Hls.Events.ERROR,function(e,d){if(d&&d.fatal&&CAM){try{CAM.startLoad()}catch(x){}}});
+ }else{v.src=src;v.play().catch(function(){})}
+}
+function stopCam(){
+ camUp=false;var v=document.getElementById('cam');
+ if(CAM){try{CAM.destroy()}catch(e){}CAM=null}
+ try{v.pause();v.removeAttribute('src');v.load()}catch(e){}
+ v.muted=true;var u=document.getElementById('unmute');if(u)u.textContent='🔇 Oír';
+}
+function unmuteCam(){var v=document.getElementById('cam');v.muted=!v.muted;v.play().catch(function(){});
+ document.getElementById('unmute').textContent=v.muted?'🔇 Oír':'🔊 Audio';}
+async function openDoorActive(relay){
+ try{const r=await fetch('open',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({license:curTarget,relay:relay})});
+  const d=await r.json();var b=document.getElementById('opencall');if(b){var o=b.textContent;b.textContent=d.ok?'✓ enviado':'✗';setTimeout(function(){b.textContent=o},1800)}
+ }catch(e){}
+}
 function showCall(oc){
  var box=document.getElementById('callui');
  var active=oc&&['calling','sonando','progreso','media','en curso'].indexOf(oc.state)>=0;
  if(active){
+  curTarget=oc.target||null;
   document.getElementById('ctitle').textContent='Llamada: '+esc(oc.target||'');
-  var map={calling:'Llamando…',sonando:'Sonando…','progreso':'Conectando…',media:'Conectada (vídeo/audio en curso)','en curso':'En llamada (contestada)'};
+  var map={calling:'Llamando…',sonando:'Sonando…','progreso':'Conectando…',media:'Conectada · vídeo en curso','en curso':'En llamada'};
   document.getElementById('cstate').textContent=map[oc.state]||oc.state;
-  document.getElementById('ckeys').style.display=(oc.state=='en curso'||oc.state=='media')?'block':'none';
+  if(oc.state=='media'||oc.state=='en curso')startCam();
   box.classList.add('on');
- }else{box.classList.remove('on')}
+ }else{if(camUp)stopCam();box.classList.remove('on')}
 }
 
 // ---- aviso de llamada entrante ----
@@ -1133,14 +1195,15 @@ async def start_panel():
         except Exception:
             data = {}
         c = _contact_by_id(data.get("contact_id"))
-        if not c:
+        license = data.get("license") or (c.get("license") if c else None)
+        if not license:
             return web.json_response({"ok": False, "error": "contacto no encontrado"}, status=404)
-        acc = _account_for(c)
+        acc = _account_for(c) or _active_account()
         if not acc:
             return web.json_response({"ok": False, "error": "sin cuenta SIP"}, status=400)
         relay = str(data.get("relay", "MAIN")).upper()
         text = "unlock_sec" if relay in ("SECONDARY", "SEC", "2") else "unlock_main"
-        ok, msg = await acc.send_open(c.get("license"), text)
+        ok, msg = await acc.send_open(license, text)
         return web.json_response({"ok": ok, "msg": msg, "sent": text})
 
     async def dismiss(_):
@@ -1204,6 +1267,12 @@ async def start_panel():
     app.router.add_post("/call", call_route)
     app.router.add_post("/hangup", hangup_route)
     app.router.add_post("/dtmf", dtmf_route)
+    try:
+        os.makedirs(STREAM_DIR, exist_ok=True)
+        app.router.add_static("/stream/", STREAM_DIR)
+        app.router.add_static("/vendor/", os.path.join(os.path.dirname(__file__), "vendor"))
+    except Exception as e:
+        log("warn", f"no se pudieron montar rutas estáticas: {e}")
     app.router.add_get("/", index)
     app.router.add_get("/status", status)
     app.router.add_get("/contacts", contacts)
