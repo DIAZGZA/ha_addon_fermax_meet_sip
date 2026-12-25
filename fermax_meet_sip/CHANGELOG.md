@@ -1,5 +1,10 @@
 # Cambios
 
+## 0.4.2
+- **Llamada confirmada funcionando**: INVITE → 407 auth → 100 Trying → **183 Session Progress** (early media). La placa establece la llamada y manda su media.
+- El **183** se trata ahora como llamada activa (estado "media"): aparece el **teclado DTMF** para abrir, y colgar envía CANCEL. Se permite DTMF también en early media.
+- Se **registra el SDP completo de la placa** (con la clave de cifrado oculta) al recibirlo — base para montar el visor de vídeo.
+
 ## 0.4.1
 - **Log detallado de la llamada**: ahora se registra TODA respuesta SIP de la llamada saliente (100/180/183/200/4xx) con su CSeq, para diagnosticar por qué una placa no contesta. El `487` observado era respuesta a nuestro propio CANCEL (el INVITE sí llegaba).
 

@@ -549,7 +549,7 @@ class SipAccount:
             return False
 
     # ----- llamadas salientes (Llamar / Abrir puerta por DTMF / Colgar) -----
-    ACTIVE_STATES = ("calling", "sonando", "progreso", "en curso")
+    ACTIVE_STATES = ("calling", "sonando", "progreso", "media", "en curso")
 
     def _rtp_sockets(self):
         aud = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -626,8 +626,8 @@ class SipAccount:
 
     async def send_dtmf(self, digit):
         o = self.out
-        if not o or o.get("state") != "en curso":
-            return False, "no hay llamada contestada"
+        if not o or o.get("state") not in ("en curso", "media"):
+            return False, "no hay llamada activa"
         self.cseq += 1
         body = f"Signal={digit}\r\nDuration=250\r\n"
         headers = [
@@ -656,7 +656,7 @@ class SipAccount:
             ]
             await self._send(build_request("BYE", o["remote_target"], headers))
             log("info", f"[{self.name}] -> BYE")
-        elif st in ("calling", "sonando", "progreso"):
+        elif st in ("calling", "sonando", "progreso", "media"):
             headers = [
                 ("Via", self.via(o["branch"])), ("Max-Forwards", "70"),
                 ("From", f"<{self.aor}>;tag={o['from_tag']}"),
@@ -690,10 +690,13 @@ class SipAccount:
 
     def _log_answer_sdp(self):
         sdp = (self.out or {}).get("answer_sdp") or ""
-        media = [ln for ln in sdp.splitlines()
-                 if ln.startswith(("m=", "c=")) or "rtpmap" in ln]
-        log("info", f"[{self.name}] SDP placa: {' | '.join(media)[:200]} "
-                    f"(srtp={'crypto' in sdp})")
+
+        def mask(ln):
+            i = ln.find("inline:")
+            return (ln[:i + 7] + "***") if i >= 0 else ln
+
+        red = "\n".join(mask(ln) for ln in sdp.splitlines())
+        log("info", f"[{self.name}] SDP de la placa (clave oculta):\n{red}")
 
     async def _on_response(self, start, headers, body):
         o = self.out
@@ -727,9 +730,13 @@ class SipAccount:
         if ";tag=" in to:
             o["to"] = to
         if body and "m=" in body:
+            first = not o.get("answer_sdp")
             o["answer_sdp"] = body[:1500]
+            if first:
+                self._log_answer_sdp()   # registra el SDP de la placa una vez
         if 100 <= code < 200:
-            o["state"] = "sonando" if code == 180 else "progreso"
+            o["state"] = ("sonando" if code == 180
+                          else "media" if code == 183 else "progreso")
             self._update_outcall()
             return
         if 200 <= code < 300:
@@ -920,12 +927,12 @@ async function act(btn){
 }
 function showCall(oc){
  var box=document.getElementById('callui');
- var active=oc&&['calling','sonando','progreso','en curso'].indexOf(oc.state)>=0;
+ var active=oc&&['calling','sonando','progreso','media','en curso'].indexOf(oc.state)>=0;
  if(active){
   document.getElementById('ctitle').textContent='Llamada: '+esc(oc.target||'');
-  var map={calling:'Llamando…',sonando:'Sonando…','progreso':'Conectando…','en curso':'En llamada (contestada)'};
+  var map={calling:'Llamando…',sonando:'Sonando…','progreso':'Conectando…',media:'Conectada (vídeo/audio en curso)','en curso':'En llamada (contestada)'};
   document.getElementById('cstate').textContent=map[oc.state]||oc.state;
-  document.getElementById('ckeys').style.display=(oc.state=='en curso')?'block':'none';
+  document.getElementById('ckeys').style.display=(oc.state=='en curso'||oc.state=='media')?'block':'none';
   box.classList.add('on');
  }else{box.classList.remove('on')}
 }
