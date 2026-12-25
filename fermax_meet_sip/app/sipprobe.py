@@ -25,6 +25,7 @@ import hashlib
 import json
 import os
 import random
+import struct
 import socket
 import ssl
 import string
@@ -624,22 +625,89 @@ class SipAccount:
         self._update_outcall()
         return True, "llamando"
 
+    @staticmethod
+    def _parse_media(sdp):
+        """Saca de la respuesta SDP: ip de media, puerto audio/vídeo y payload de
+        telephone-event (para el DTMF RFC2833)."""
+        ip = None
+        aport = vport = None
+        te = 101
+        for ln in sdp.splitlines():
+            ln = ln.strip()
+            if ln.startswith("c=IN IP4 "):
+                ip = ln.split()[-1]
+            elif ln.startswith("m=audio "):
+                try:
+                    aport = int(ln.split()[1])
+                except Exception:
+                    pass
+            elif ln.startswith("m=video "):
+                try:
+                    vport = int(ln.split()[1])
+                except Exception:
+                    pass
+            elif ln.startswith("a=rtpmap:") and "telephone-event" in ln:
+                try:
+                    te = int(ln.split(":", 1)[1].split()[0])
+                except Exception:
+                    pass
+        return ip, aport, vport, te
+
+    def _ensure_media(self):
+        o = self.out
+        if not o or o.get("media") or not o.get("answer_sdp"):
+            return
+        ip, aport, vport, te = self._parse_media(o["answer_sdp"])
+        o["media"] = {
+            "ip": ip, "aport": aport, "vport": vport, "te": te,
+            "seq": random.randint(0, 30000), "ts": random.randint(0, 100000),
+            "ssrc": random.randint(1, 2 ** 31 - 1),
+        }
+
+    @staticmethod
+    def _dtmf_event(d):
+        table = {str(n): n for n in range(10)}
+        table.update({"*": 10, "#": 11, "A": 12, "B": 13, "C": 14, "D": 15})
+        return table.get(str(d).upper())
+
     async def send_dtmf(self, digit):
+        """Envía el dígito como RFC2833 (telephone-event) por el RTP de audio,
+        que es como lo espera Asterisk (el SIP INFO daba 404)."""
         o = self.out
         if not o or o.get("state") not in ("en curso", "media"):
             return False, "no hay llamada activa"
-        self.cseq += 1
-        body = f"Signal={digit}\r\nDuration=250\r\n"
-        headers = [
-            ("Via", self.via("z9hG4bK" + rand_token(12))), ("Max-Forwards", "70"),
-            ("From", f"<{self.aor}>;tag={o['from_tag']}"),
-            ("To", o["to"] or f"<{o['ruri']}>"), ("Call-ID", o["call_id"]),
-            ("CSeq", f"{self.cseq} INFO"), ("Contact", self.contact()),
-            ("Content-Type", "application/dtmf-relay"), ("User-Agent", UA),
-        ]
-        await self._send(build_request("INFO", o["remote_target"], headers, body))
-        log("info", f"[{self.name}] -> INFO DTMF '{digit}'")
-        return True, f"DTMF '{digit}' enviado"
+        self._ensure_media()
+        m = o.get("media") or {}
+        if not m.get("ip") or not m.get("aport"):
+            return False, "sin datos de media todavía (espera al 183)"
+        ev = self._dtmf_event(digit)
+        if ev is None:
+            return False, "dígito no válido"
+        sock = o.get("aud")
+        if not sock:
+            return False, "sin socket de audio"
+        addr = (m["ip"], m["aport"])
+        te, ssrc, base_ts = m["te"], m["ssrc"], m["ts"]
+        pkts = []
+        for i in range(4):                       # 4 paquetes del evento
+            dur = 160 * (i + 1)
+            marker = 0x80 if i == 0 else 0
+            hdr = struct.pack("!BBHII", 0x80, marker | te, m["seq"] & 0xFFFF, base_ts, ssrc)
+            pkts.append(hdr + struct.pack("!BBH", ev, 10, dur))   # vol 10, E=0
+            m["seq"] += 1
+        for _ in range(3):                       # 3 paquetes de fin (E=1)
+            hdr = struct.pack("!BBHII", 0x80, te, m["seq"] & 0xFFFF, base_ts, ssrc)
+            pkts.append(hdr + struct.pack("!BBH", ev, 0x80 | 10, dur))
+            m["seq"] += 1
+        for p in pkts:
+            try:
+                sock.sendto(p, addr)
+            except Exception as e:
+                return False, f"error RTP: {e}"
+            await asyncio.sleep(0.02)
+        m["ts"] = base_ts + 160 * 8
+        log("info", f"[{self.name}] -> DTMF RTP '{digit}' a {addr[0]}:{addr[1]}")
+        return True, f"DTMF '{digit}' (RTP) enviado"
 
     async def hangup(self):
         o = self.out
@@ -731,7 +799,8 @@ class SipAccount:
             o["to"] = to
         if body and "m=" in body:
             first = not o.get("answer_sdp")
-            o["answer_sdp"] = body[:1500]
+            o["answer_sdp"] = body[:2000]
+            self._ensure_media()         # ip/puertos de media para el DTMF RTP
             if first:
                 self._log_answer_sdp()   # registra el SDP de la placa una vez
         if 100 <= code < 200:

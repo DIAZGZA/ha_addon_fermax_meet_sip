@@ -1,5 +1,9 @@
 # Cambios
 
+## 0.4.3
+- **DTMF por RTP (RFC2833/telephone-event)**: el SDP de la placa negocia `telephone-event` y el SIP INFO daba `404 Not here`. Ahora el dígito se envía como RFC2833 por el flujo RTP de audio al relay (Asterisk), que es como la placa lo espera. El teclado del panel ya abre por este camino.
+- Descubierto: el media es **RTP/AVP sin cifrar** (no SRTP), audio PCMU/PCMA + vídeo H.264 desde un relay Asterisk (IP pública). Base lista para el visor de vídeo (v0.4.4).
+
 ## 0.4.2
 - **Llamada confirmada funcionando**: INVITE → 407 auth → 100 Trying → **183 Session Progress** (early media). La placa establece la llamada y manda su media.
 - El **183** se trata ahora como llamada activa (estado "media"): aparece el **teclado DTMF** para abrir, y colgar envía CANCEL. Se permite DTMF también en early media.
