@@ -51,6 +51,8 @@ class MediaSession:
         self._seq = 0
         self._ts = 0
         self._ssrc = 0x11AA22BB
+        self._talk = bytearray()   # audio nuestro (µ-law 8k) pendiente de enviar
+        self.talking = False
 
     def _sdp(self):
         return (
@@ -93,6 +95,9 @@ class MediaSession:
             "-hls_flags", "delete_segments+append_list+omit_endlist+independent_segments",
             "-hls_segment_type", "mpegts",
             os.path.join(self.out_dir, "stream.m3u8"),
+            # 2ª salida: instantánea JPEG continua (para paneles ESP32 / NSPanel)
+            "-map", "0:v:0", "-r", "2", "-q:v", "6", "-update", "1", "-y",
+            os.path.join(self.out_dir, "snapshot.jpg"),
         ]
         self.proc = await asyncio.create_subprocess_exec(
             *cmd, stdin=asyncio.subprocess.DEVNULL,
@@ -122,19 +127,34 @@ class MediaSession:
         except Exception:
             pass
 
+    def push_audio(self, ulaw):
+        """Encola audio nuestro (µ-law 8 kHz) recibido del navegador para
+        enviarlo a la placa. Se recorta si se acumula (evita latencia)."""
+        if not ulaw:
+            return
+        self._talk += bytes(ulaw)
+        if len(self._talk) > 8000:          # ~1 s máx. de cola
+            del self._talk[:len(self._talk) - 8000]
+
     async def _keepalive(self):
-        """Audio silencio cada 20 ms (abre NAT + mantiene el flujo); vídeo un
-        keepalive más espaciado para que Asterisk nos mande su vídeo."""
+        """Cada 20 ms enviamos un paquete RTP de audio al relay: nuestra voz si
+        hay (abre NAT + habla), o silencio si no. El vídeo lleva un keepalive
+        más espaciado para que Asterisk nos devuelva su vídeo."""
         silence = b"\xff" * 160
         n = 0
         try:
             while self.running:
                 self._seq = (self._seq + 1) & 0xFFFF
                 self._ts = (self._ts + 160) & 0xFFFFFFFF
+                if len(self._talk) >= 160:
+                    payload = bytes(self._talk[:160])
+                    del self._talk[:160]
+                else:
+                    payload = silence
                 hdr = struct.pack("!BBHII", 0x80, self.apt, self._seq, self._ts, self._ssrc)
                 try:
                     if self.relay_ip and self.aport:
-                        self.aud.sendto(hdr + silence, (self.relay_ip, self.aport))
+                        self.aud.sendto(hdr + payload, (self.relay_ip, self.aport))
                     if n % 25 == 0 and self.relay_ip and self.vport:
                         vh = struct.pack("!BBHII", 0x80, self.vpt,
                                          self._seq, self._ts, self._ssrc + 1)

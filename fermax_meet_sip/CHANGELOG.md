@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.6.0 — Hablar, atender con vídeo e integración en paneles
+- **Audio bidireccional ("Hablar")**: botón 🎙️ que captura el micrófono del navegador, lo convierte a G.711 (µ-law 8 kHz) y lo envía a la placa por RTP (WebSocket `/talk` → motor de media). *(Requiere abrir el panel por HTTPS para el permiso de micro.)*
+- **Atender llamadas entrantes con vídeo**: el aviso "Atender/Rechazar" ahora **contesta de verdad** (200 OK + SDP, UAS) y abre la **cámara y el audio** de quien llama.
+- **Integración en paneles externos**: nueva **API LAN** en el puerto **8098** con `/api/state`, `/api/snapshot.jpg` (instantánea JPEG del vídeo, ~2 fps), `/api/answer`, `/api/reject`, `/api/open`, `/api/call`, `/api/hangup`. Opción **`api_token`** para protegerla.
+  - **NSPanel Pro**: abre el panel del add-on → vídeo/audio completos.
+  - **Waveshare ESP32-S3-Touch-LCD-7** (ESPHome): instantánea + botones (ejemplo en DOCS).
+  - **NSPanel original**: texto + botones por los endpoints.
+  - Cámara en HA con `camera: generic` apuntando a `/api/snapshot.jpg`.
+- **Botón "Abrir puerta"** en la pantalla de llamada solo para placas; "Abrir secundaria" (`unlock_sec`).
+- **Icono y logo** propios del add-on.
+
 ## 0.5.0 — Vídeo y audio (pantalla de llamada)
 - **Motor de media**: al llamar a una placa, el add-on recibe el **vídeo H.264 + audio** que manda la placa (RTP sin cifrar vía el relay de Fermax) y lo reproduce en el panel como **HLS** (ffmpeg). NAT resuelto con keepalive RTP (symmetric RTP de Asterisk).
 - **Pantalla de llamada** con **vídeo en directo**, botón **Oír** (desmutear audio), **Abrir puerta** (principal) y enlace a **secundaria** (`unlock_sec`), y **Colgar**.

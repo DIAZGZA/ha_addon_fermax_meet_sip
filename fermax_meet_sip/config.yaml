@@ -1,7 +1,7 @@
 name: "Fermax MEET SIP"
-version: "0.5.0"
+version: "0.6.0"
 slug: "fermax_meet_sip"
-description: "Pasarela SIP para recibir las llamadas de videoporteros Fermax MEET (app MeetMe) en Home Assistant. Fase 1: sonda de registro y detección de llamadas."
+description: "Videoportero Fermax MEET (app MeetMe) en Home Assistant: recibe y realiza llamadas SIP con vídeo y audio, abre la puerta, y se integra en paneles (panel web, ESP32 Waveshare, NSPanel)."
 url: "https://github.com/DIAZGZA/ha_addon_fermax_meet_sip"
 arch:
   - amd64
@@ -17,6 +17,10 @@ ingress_port: 8099
 panel_icon: "mdi:doorbell-video"
 panel_title: "Fermax MEET"
 host_network: false
+ports:
+  8098/tcp: 8098
+ports_description:
+  8098/tcp: "API LAN para paneles externos (ESPHome Waveshare / NSPanel): instantánea y acciones"
 map:
   - share:rw
 options:
@@ -27,6 +31,7 @@ options:
   answer_mode: "observe"
   register_expires: 300
   verify_tls: false
+  api_token: ""
   log_level: "debug"
 schema:
   fermax_email: str?
@@ -44,4 +49,5 @@ schema:
   answer_mode: "list(observe|ring)"
   register_expires: int(60,3600)
   verify_tls: bool
+  api_token: str?
   log_level: "list(info|debug)"

@@ -1,18 +1,20 @@
+<p align="center"><img src="fermax_meet_sip/logo.png" alt="Fermax MEET SIP" width="420"></p>
+
 # Fermax MEET SIP — pasarela para Home Assistant
 
 [![Añadir repositorio a Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2FDIAZGZA%2Fha_addon_fermax_meet_sip)
 
-Recibe en **Home Assistant** las llamadas de videoporteros **Fermax MEET** (los de
-la app **MeetMe**). Las llamadas MEET son **SIP** y todo el sistema se registra en
-la **nube de Fermax** (`sip.fermax.com`): este add-on actúa como **otro cliente
-SIP** y detecta las llamadas entrantes.
+Lleva tu videoportero **Fermax MEET** (el de la app **MeetMe**) a **Home
+Assistant**. Las llamadas MEET son **SIP** sobre la **nube de Fermax**
+(`sip.fermax.com`): este add-on actúa como **otro cliente SIP**.
 
-> 🏗️ **Estado:** pon tu **email + contraseña de MeetMe** y el add-on hace el
-> **login en la nube de Fermax**, obtiene las **credenciales SIP** de tus viviendas
-> y las **registra** (UDP 5060 / TLS 4443), mostrando el estado en un panel y
-> **avisando en cada llamada** (evento `fermax_meet_call`). Aún **sin audio/vídeo**
-> — eso llega después. La app usa **Linphone** + API REST; el add-on reproduce ese
-> flujo.
+> ✅ **Estado (v0.6):** con tu **email + contraseña de MeetMe** el add-on hace
+> **login en la nube**, obtiene tus **placas y usuarios** y los registra (TLS 4443).
+> Desde el panel puedes **llamar**, **ver el vídeo y oír** la placa, **hablar**,
+> **atender/rechazar** llamadas entrantes y **abrir la puerta**. Además expone una
+> **API en la LAN** (puerto 8098) para integrarlo en **paneles**: **NSPanel Pro**
+> (vídeo completo), **Waveshare ESP32-S3-Touch-LCD-7** y **NSPanel** original
+> (instantánea + botones). Ver [DOCS](fermax_meet_sip/DOCS.md).
 
 ## Instalación
 

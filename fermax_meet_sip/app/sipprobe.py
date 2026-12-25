@@ -224,6 +224,7 @@ class SipAccount:
         self.out = None            # llamada saliente activa (dict de diálogo)
         self.msg = None            # MESSAGE de apertura de puerta pendiente
         self.media = None          # MediaSession (vídeo/audio) de la llamada
+        self.inc = None            # llamada ENTRANTE pendiente de atender (dict)
         ACCOUNTS[self.name] = self
         self._state("INICIANDO", "")
 
@@ -395,6 +396,19 @@ class SipAccount:
             }
             STATE["calls"].insert(0, call)
             del STATE["calls"][50:]
+            # guardamos todo lo necesario para poder CONTESTAR (enviar 200+SDP)
+            self.inc = {
+                "vias": get_all(headers, "Via"),
+                "from": frm,
+                "to": get_header(headers, "To") or "",
+                "call_id": call_id,
+                "cseq": get_header(headers, "CSeq") or "",
+                "contact": get_header(headers, "Contact") or "",
+                "sdp": body,
+                "caller": caller, "kind": kind,
+                "license": user,
+                "our_tag": rand_token(8),
+            }
             # llamada entrante activa -> el panel mostrará "Atender llamada de …"
             STATE["ringing"] = {
                 "caller": caller, "kind": kind, "account": self.name,
@@ -414,8 +428,10 @@ class SipAccount:
         if method in ("CANCEL", "BYE"):
             await self._respond(start, headers, 200, "OK")
             STATE["ringing"] = None      # se acabó la llamada entrante
-            # ¿es el BYE/CANCEL de nuestra llamada SALIENTE?
             cid = get_header(headers, "Call-ID") or ""
+            if self.inc and cid == self.inc.get("call_id"):
+                self.inc = None          # cancelaron antes de atender
+            # ¿es el BYE/CANCEL de nuestra llamada (saliente o entrante atendida)?
             if self.out and cid == self.out.get("call_id"):
                 self._cleanup_out("finalizado por el otro extremo")
             if method == "BYE":
@@ -695,6 +711,96 @@ class SipAccount:
                 pass
             self.media = None
 
+    def _sdp_answer(self, aport, vport):
+        ip = self.local_ip
+        sess = int(time.time())
+        return "\r\n".join([
+            "v=0", f"o=- {sess} {sess} IN IP4 {ip}", "s=MeetMe",
+            f"c=IN IP4 {ip}", "t=0 0",
+            f"m=audio {aport} RTP/AVP 0 101",
+            "a=rtpmap:0 PCMU/8000",
+            "a=rtpmap:101 telephone-event/8000", "a=fmtp:101 0-15",
+            "a=sendrecv",
+            f"m=video {vport} RTP/AVP 102",
+            "a=rtpmap:102 H264/90000",
+            "a=fmtp:102 profile-level-id=42801F;packetization-mode=1",
+            "a=recvonly", "",
+        ])
+
+    def _inc_build(self, code, reason, body=None):
+        """Construye una respuesta al INVITE entrante (con o sin SDP)."""
+        inc = self.inc
+        to = inc["to"]
+        if ";tag=" not in to:
+            to = to + f";tag={inc['our_tag']}"
+        lines = [f"SIP/2.0 {code} {reason}"]
+        for v in inc["vias"]:
+            lines.append(f"Via: {v}")
+        lines += [
+            f"From: {inc['from']}",
+            f"To: {to}",
+            f"Call-ID: {inc['call_id']}",
+            f"CSeq: {inc['cseq']}",
+            f"Contact: {self.contact()}",
+            f"User-Agent: {UA}",
+        ]
+        if body:
+            b = body.encode()
+            lines += ["Content-Type: application/sdp",
+                      f"Content-Length: {len(b)}", "", body]
+        else:
+            lines += ["Content-Length: 0", "", ""]
+        return "\r\n".join(lines)
+
+    def _remote_uri(self, inc):
+        ct = inc.get("contact") or ""
+        p = ct.find("sip:")
+        if p >= 0:
+            end = ct.find(">", p)
+            return ct[p:end] if end > 0 else ct[p:].strip()
+        frm = inc.get("from") or ""
+        p = frm.find("sip:")
+        if p >= 0:
+            end = frm.find(">", p)
+            return frm[p:end] if end > 0 else frm[p:].split(";")[0].strip()
+        return f"sip:{inc.get('license','')}@{self.domain}"
+
+    async def answer_incoming(self):
+        inc = self.inc
+        if not inc:
+            return False, "no hay llamada entrante"
+        if self.out and self.out.get("state") in self.ACTIVE_STATES:
+            return False, "ya hay una llamada en curso"
+        aud, vid = self._rtp_sockets()
+        answer = self._sdp_answer(aud.getsockname()[1], vid.getsockname()[1])
+        await self._send(self._inc_build(200, "OK", answer))
+        self.cseq += 1
+        remote = self._remote_uri(inc)
+        self.out = {
+            "call_id": inc["call_id"], "from_tag": inc["our_tag"], "cseq": self.cseq,
+            "ruri": remote, "remote_target": remote, "target": inc["caller"],
+            "state": "en curso", "to": inc["from"], "aud": aud, "vid": vid,
+            "media_on": False, "answer_sdp": inc["sdp"], "incoming": True,
+            "license": inc.get("license"), "started": now_iso(),
+            "is_placa": inc.get("kind") == "placa",
+        }
+        log("info", f"[{self.name}] llamada entrante CONTESTADA de {inc['caller']}")
+        STATE["ringing"] = None
+        self.inc = None
+        await self._start_media()
+        self._update_outcall()
+        return True, "atendida"
+
+    async def reject_incoming(self):
+        inc = self.inc
+        if not inc:
+            return False, "no hay llamada entrante"
+        await self._send(self._inc_build(603, "Decline"))
+        log("info", f"[{self.name}] llamada entrante RECHAZADA de {inc['caller']}")
+        STATE["ringing"] = None
+        self.inc = None
+        return True, "rechazada"
+
     @staticmethod
     def _dtmf_event(d):
         table = {str(n): n for n in range(10)}
@@ -791,6 +897,9 @@ class SipAccount:
             "account": self.name, "target": o.get("target"),
             "state": o.get("state"), "started": o.get("started"),
             "answer_sdp": o.get("answer_sdp", ""),
+            "is_placa": bool(o.get("is_placa")),
+            "incoming": bool(o.get("incoming")),
+            "license": o.get("license"),
         }
 
     def _log_answer_sdp(self):
@@ -1034,10 +1143,11 @@ PANEL = """<!doctype html><html lang=es><head><meta charset=utf-8>
  <video id=cam autoplay playsinline muted></video>
  <div class=rbtns>
   <button class="rbtn ans" id=unmute onclick="unmuteCam()">🔇 Oír</button>
+  <button class="rbtn" style=background:#0ea5e9 id=talkbtn onclick="toggleTalk()">🎙️ Hablar</button>
   <button class="rbtn" style=background:#1d4ed8 id=opencall onclick="openDoorActive('MAIN')">Abrir puerta</button>
   <button class="rbtn rej" onclick="hangcall()">Colgar</button>
  </div>
- <div class=hint>¿Dos puertas? <a href="#" style=color:#93c5fd onclick="openDoorActive('SECONDARY');return false">Abrir secundaria</a></div>
+ <div class=hint id=callhint>¿Dos puertas? <a href="#" style=color:#93c5fd onclick="openDoorActive('SECONDARY');return false">Abrir secundaria</a></div>
 </div></div>
 <div id=ring><div class=rbox>
  <div class=ic>📞</div>
@@ -1123,17 +1233,48 @@ async function openDoorActive(relay){
   const d=await r.json();var b=document.getElementById('opencall');if(b){var o=b.textContent;b.textContent=d.ok?'✓ enviado':'✗';setTimeout(function(){b.textContent=o},1800)}
  }catch(e){}
 }
+// ---- hablar: micro del navegador -> µ-law 8k -> WebSocket -> placa ----
+var TALK=null,talkCtx=null,talkNode=null,talkStream=null,talking=false;
+function muLaw(s){var B=0x84,C=32635,sign=(s<0)?0x80:0;if(sign)s=-s;if(s>C)s=C;s+=B;
+ var e=7,m=0x4000;for(;(s&m)==0&&e>0;e--,m>>=1){}var man=(s>>(e+3))&0x0f;return (~(sign|(e<<4)|man))&0xff;}
+async function startTalk(){
+ try{talkStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});}
+ catch(e){alert('No se pudo acceder al micrófono. En Home Assistant el panel debe abrirse por HTTPS para permitir el micro.');return;}
+ var u=new URL('talk',location.href);u.protocol=u.protocol.replace('http','ws');
+ TALK=new WebSocket(u.href);TALK.binaryType='arraybuffer';
+ talkCtx=new (window.AudioContext||window.webkitAudioContext)();
+ var src=talkCtx.createMediaStreamSource(talkStream);
+ talkNode=talkCtx.createScriptProcessor(2048,1,1);
+ var ratio=talkCtx.sampleRate/8000,acc=0;
+ talkNode.onaudioprocess=function(ev){
+  if(!TALK||TALK.readyState!=1)return;
+  var inp=ev.inputBuffer.getChannelData(0),out=[];
+  for(var i=0;i<inp.length;i++){acc+=1;if(acc>=ratio){acc-=ratio;var v=Math.max(-1,Math.min(1,inp[i]));out.push(muLaw(v<0?v*32768:v*32767));}}
+  if(out.length)TALK.send(new Uint8Array(out).buffer);
+ };
+ src.connect(talkNode);talkNode.connect(talkCtx.destination);
+ talking=true;document.getElementById('talkbtn').textContent='🔴 Hablando';
+}
+function stopTalk(){
+ talking=false;var b=document.getElementById('talkbtn');if(b)b.textContent='🎙️ Hablar';
+ try{talkNode&&talkNode.disconnect()}catch(e){}try{talkCtx&&talkCtx.close()}catch(e){}
+ try{talkStream&&talkStream.getTracks().forEach(function(t){t.stop()})}catch(e){}
+ try{TALK&&TALK.close()}catch(e){}TALK=talkCtx=talkNode=talkStream=null;
+}
+function toggleTalk(){if(talking)stopTalk();else startTalk();}
 function showCall(oc){
  var box=document.getElementById('callui');
  var active=oc&&['calling','sonando','progreso','media','en curso'].indexOf(oc.state)>=0;
  if(active){
-  curTarget=oc.target||null;
-  document.getElementById('ctitle').textContent='Llamada: '+esc(oc.target||'');
+  curTarget=oc.license||oc.target||null;
+  document.getElementById('ctitle').textContent=(oc.incoming?'Llamada de ':'Llamada: ')+esc(oc.target||'');
   var map={calling:'Llamando…',sonando:'Sonando…','progreso':'Conectando…',media:'Conectada · vídeo en curso','en curso':'En llamada'};
   document.getElementById('cstate').textContent=map[oc.state]||oc.state;
+  var op=document.getElementById('opencall'),ch=document.getElementById('callhint');
+  op.style.display=oc.is_placa?'':'none';ch.style.display=oc.is_placa?'':'none';
   if(oc.state=='media'||oc.state=='en curso')startCam();
   box.classList.add('on');
- }else{if(camUp)stopCam();box.classList.remove('on')}
+ }else{if(camUp)stopCam();if(talking)stopTalk();box.classList.remove('on')}
 }
 
 // ---- aviso de llamada entrante ----
@@ -1148,9 +1289,13 @@ function showRing(rg){
   box.classList.add('on');
  }else{box.classList.remove('on')}
 }
-function atender(){alert('Atender: la comunicación con audio y vídeo llega en la v0.4 (motor de media).');}
-function rechazar(){document.getElementById('ring').classList.remove('on');
- fetch('dismiss',{method:'POST'}).catch(function(){});}
+async function atender(){
+ document.getElementById('ring').classList.remove('on');
+ try{const r=await fetch('answer',{method:'POST'});const d=await r.json();
+  if(!d.ok)alert('No se pudo atender: '+(d.error||d.msg||''));}catch(e){alert('Error de red al atender')}
+}
+async function rechazar(){document.getElementById('ring').classList.remove('on');
+ try{await fetch('reject',{method:'POST'})}catch(e){}}
 
 async function tick(){
  try{const r=await fetch('status');const d=await r.json();
@@ -1241,6 +1386,10 @@ async def start_panel():
         if not acc:
             return web.json_response({"ok": False, "error": "sin cuenta SIP"}, status=400)
         ok, msg = await acc.place_call(c.get("license"))
+        if ok and acc.out:
+            acc.out["is_placa"] = fermax_cloud.is_placa(c)
+            acc.out["license"] = c.get("license")
+            acc._update_outcall()
         return web.json_response({"ok": ok, "msg": msg})
 
     async def hangup_route(_):
@@ -1264,6 +1413,134 @@ async def start_panel():
         ok, msg = await acc.send_dtmf(digit)
         return web.json_response({"ok": ok, "msg": msg})
 
+    async def answer_route(_):
+        acc = next((a for a in ACCOUNTS.values() if a.inc), None)
+        if not acc:
+            return web.json_response({"ok": False, "error": "no hay llamada entrante"}, status=400)
+        ok, msg = await acc.answer_incoming()
+        return web.json_response({"ok": ok, "msg": msg})
+
+    async def reject_route(_):
+        acc = next((a for a in ACCOUNTS.values() if a.inc), None)
+        if not acc:
+            return web.json_response({"ok": False, "error": "no hay llamada entrante"}, status=400)
+        ok, msg = await acc.reject_incoming()
+        return web.json_response({"ok": ok, "msg": msg})
+
+    async def talk_ws(request):
+        """Recibe audio del navegador (µ-law 8 kHz, binario) y lo manda a la placa."""
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        try:
+            async for m in ws:
+                if m.type == web.WSMsgType.BINARY:
+                    a = _active_account()
+                    if a and a.media:
+                        a.media.push_audio(m.data)
+                elif m.type == web.WSMsgType.ERROR:
+                    break
+        except Exception:
+            pass
+        return ws
+
+    # ---- API LAN sencilla para paneles externos (ESPHome / NSPanel) ----
+    API_TOKEN = str((load_options() or {}).get("api_token", "") or "").strip()
+
+    def _authed(request):
+        if not API_TOKEN:
+            return True
+        tok = request.headers.get("X-Token") or request.query.get("token") or ""
+        return tok == API_TOKEN
+
+    async def api_state(request):
+        if not _authed(request):
+            return web.json_response({"error": "token"}, status=403)
+        oc = STATE.get("outcall") or {}
+        rg = STATE.get("ringing") or {}
+        return web.json_response({
+            "ringing": bool(STATE.get("ringing")),
+            "caller": rg.get("caller"), "kind": rg.get("kind"),
+            "has_video": rg.get("has_video"),
+            "in_call": bool(STATE.get("outcall")),
+            "call_state": oc.get("state"), "call_target": oc.get("target"),
+            "is_placa": oc.get("is_placa"), "incoming": oc.get("incoming"),
+        })
+
+    async def api_snapshot(request):
+        p = os.path.join(STREAM_DIR, "snapshot.jpg")
+        if not os.path.exists(p):
+            return web.Response(status=404, text="sin imagen")
+        return web.FileResponse(p, headers={"Cache-Control": "no-store"})
+
+    async def api_answer(request):
+        if not _authed(request):
+            return web.json_response({"error": "token"}, status=403)
+        acc = next((a for a in ACCOUNTS.values() if a.inc), None)
+        if not acc:
+            return web.json_response({"ok": False, "error": "no hay llamada entrante"}, status=400)
+        ok, msg = await acc.answer_incoming()
+        return web.json_response({"ok": ok, "msg": msg})
+
+    async def api_reject(request):
+        if not _authed(request):
+            return web.json_response({"error": "token"}, status=403)
+        acc = next((a for a in ACCOUNTS.values() if a.inc), None)
+        if not acc:
+            return web.json_response({"ok": False, "error": "no hay llamada entrante"}, status=400)
+        ok, msg = await acc.reject_incoming()
+        return web.json_response({"ok": ok, "msg": msg})
+
+    async def api_hangup(request):
+        if not _authed(request):
+            return web.json_response({"error": "token"}, status=403)
+        acc = _active_account()
+        if not acc:
+            return web.json_response({"ok": False, "error": "sin llamada"}, status=400)
+        ok, msg = await acc.hangup()
+        return web.json_response({"ok": ok, "msg": msg})
+
+    async def api_open(request):
+        if not _authed(request):
+            return web.json_response({"error": "token"}, status=403)
+        relay = str(request.query.get("relay", "MAIN")).upper()
+        lic = request.query.get("license")
+        acc = _active_account()
+        if not lic:
+            lic = (STATE.get("outcall") or {}).get("license")
+        if not lic:
+            c = _contact_by_id(request.query.get("contact_id"))
+            lic = c.get("license") if c else None
+        if not lic or not acc:
+            return web.json_response({"ok": False, "error": "sin placa"}, status=400)
+        text = "unlock_sec" if relay in ("SECONDARY", "SEC", "2") else "unlock_main"
+        ok, msg = await acc.send_open(lic, text)
+        return web.json_response({"ok": ok, "msg": msg, "sent": text})
+
+    async def api_call(request):
+        if not _authed(request):
+            return web.json_response({"error": "token"}, status=403)
+        lic = request.query.get("license")
+        c = _contact_by_id(request.query.get("contact_id"))
+        if c and not lic:
+            lic = c.get("license")
+        acc = _account_for(c)
+        if not lic or not acc:
+            return web.json_response({"ok": False, "error": "falta license/contacto"}, status=400)
+        ok, msg = await acc.place_call(lic)
+        if ok and acc.out:
+            acc.out["is_placa"] = fermax_cloud.is_placa(c) if c else True
+            acc.out["license"] = lic
+            acc._update_outcall()
+        return web.json_response({"ok": ok, "msg": msg})
+
+    app.router.add_get("/api/state", api_state)
+    app.router.add_get("/api/snapshot.jpg", api_snapshot)
+    app.router.add_route("*", "/api/answer", api_answer)
+    app.router.add_route("*", "/api/reject", api_reject)
+    app.router.add_route("*", "/api/hangup", api_hangup)
+    app.router.add_route("*", "/api/open", api_open)
+    app.router.add_route("*", "/api/call", api_call)
+
     app.router.add_post("/call", call_route)
     app.router.add_post("/hangup", hangup_route)
     app.router.add_post("/dtmf", dtmf_route)
@@ -1278,11 +1555,22 @@ async def start_panel():
     app.router.add_get("/contacts", contacts)
     app.router.add_post("/open", open_door_route)
     app.router.add_post("/dismiss", dismiss)
+    app.router.add_post("/answer", answer_route)
+    app.router.add_post("/reject", reject_route)
+    app.router.add_get("/talk", talk_ws)
     runner = web.AppRunner(app)
     await runner.setup()
     site = web.TCPSite(runner, "0.0.0.0", 8099)
     await site.start()
     log("info", "Panel en el puerto 8099 (ingress)")
+    # 2º puerto para paneles externos (ESPHome / NSPanel) por la LAN
+    try:
+        api_site = web.TCPSite(runner, "0.0.0.0", 8098)
+        await api_site.start()
+        log("info", "API LAN en el puerto 8098 "
+                    + ("(protegida con token)" if API_TOKEN else "(SIN token; pon api_token para proteger la apertura)"))
+    except Exception as e:
+        log("warn", f"no se pudo abrir la API LAN (8098): {e}")
 
 
 async def main():
