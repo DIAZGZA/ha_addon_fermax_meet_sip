@@ -1,3 +1,5 @@
+<p align="center"><img src="logo.png" alt="Fermax MEET SIP" width="420"></p>
+
 # Fermax MEET SIP — documentación
 
 Pasarela para recibir en **Home Assistant** las llamadas de videoporteros

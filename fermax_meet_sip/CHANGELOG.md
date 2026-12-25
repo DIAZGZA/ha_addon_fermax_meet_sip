@@ -1,5 +1,8 @@
 # Cambios
 
+## 0.6.1 — Documentación
+- Logo del add-on en la documentación (DOCS.md).
+
 ## 0.6.0 — Hablar, atender con vídeo e integración en paneles
 - **Audio bidireccional ("Hablar")**: botón 🎙️ que captura el micrófono del navegador, lo convierte a G.711 (µ-law 8 kHz) y lo envía a la placa por RTP (WebSocket `/talk` → motor de media). *(Requiere abrir el panel por HTTPS para el permiso de micro.)*
 - **Atender llamadas entrantes con vídeo**: el aviso "Atender/Rechazar" ahora **contesta de verdad** (200 OK + SDP, UAS) y abre la **cámara y el audio** de quien llama.
