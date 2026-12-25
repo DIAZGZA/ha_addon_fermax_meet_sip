@@ -156,6 +156,7 @@ STATE = {
     "contacts": [],   # contactos (placas/usuarios) para llamar/abrir
     "ringing": None,  # llamada entrante en curso (para el aviso del panel)
     "outcall": None,  # llamada SALIENTE en curso (Llamar/Abrir puerta)
+    "last_open": None,  # resultado de la última apertura de puerta (SIP MESSAGE)
 }
 
 # configuración de nube para acciones del panel (abrir puerta, etc.)
@@ -217,6 +218,7 @@ class SipAccount:
         self.writer = None
         self.udp_transport = None
         self.out = None            # llamada saliente activa (dict de diálogo)
+        self.msg = None            # MESSAGE de apertura de puerta pendiente
         ACCOUNTS[self.name] = self
         self._state("INICIANDO", "")
 
@@ -770,12 +772,16 @@ class SipAccount:
         o = self.out
         cid = get_header(headers, "Call-ID") or ""
         cseq = get_header(headers, "CSeq") or ""
-        if not o or cid != o.get("call_id"):
-            log("debug", f"[{self.name}] <= {start}")
-            return
         try:
             code = int(start.split()[1])
         except Exception:
+            return
+        # ¿respuesta al MESSAGE de abrir puerta?
+        if self.msg and cid == self.msg.get("call_id") and "MESSAGE" in cseq:
+            await self._on_message_response(code, start, headers)
+            return
+        if not o or cid != o.get("call_id"):
+            log("debug", f"[{self.name}] <= {start}")
             return
         # log detallado de TODA respuesta a nuestra llamada (diagnóstico)
         log("info", f"[{self.name}] <= {start} (cseq={cseq})")
@@ -822,6 +828,61 @@ class SipAccount:
             return
         log("warn", f"[{self.name}] llamada rechazada: {start}")
         self._cleanup_out(f"fallo {code}")
+
+    # ----- abrir puerta por mensaje SIP (unlock_main / unlock_sec) -----
+    def _build_message(self, auth=None):
+        m = self.msg
+        headers = [
+            ("Via", self.via(m["branch"])), ("Max-Forwards", "70"),
+            ("From", f"<{self.aor}>;tag={m['from_tag']}"),
+            ("To", f"<{m['ruri']}>"), ("Call-ID", m["call_id"]),
+            ("CSeq", f"{m['cseq']} MESSAGE"),
+            ("Content-Type", "text/plain"), ("User-Agent", UA),
+        ]
+        if auth:
+            headers.append(auth)
+        return build_request("MESSAGE", m["ruri"], headers, m["text"])
+
+    async def send_open(self, target, text):
+        """Abre la puerta enviando un SIP MESSAGE con el texto 'unlock_main' o
+        'unlock_sec' a la placa (mecanismo oficial de la app MeetMe)."""
+        if not self.writer and not self.udp_transport:
+            return False, "cuenta no conectada"
+        self.cseq += 1
+        self.msg = {
+            "call_id": f"{rand_token(16)}@fermax-meet-sip",
+            "from_tag": rand_token(8), "cseq": self.cseq,
+            "branch": "z9hG4bK" + rand_token(12),
+            "ruri": f"sip:{target}@{self.domain}", "text": text,
+            "auth_tried": False,
+        }
+        await self._send(self._build_message())
+        log("info", f"[{self.name}] -> MESSAGE '{text}' a {target}")
+        return True, f"enviado '{text}'"
+
+    async def _on_message_response(self, code, start, headers):
+        m = self.msg
+        log("info", f"[{self.name}] <= {start} (MESSAGE abrir)")
+        if code in (401, 407) and not m["auth_tried"]:
+            hdr = "WWW-Authenticate" if code == 401 else "Proxy-Authenticate"
+            an = "Authorization" if code == 401 else "Proxy-Authorization"
+            chal = get_header(headers, hdr)
+            if chal:
+                auth = self._auth_for(parse_auth_header(chal), "MESSAGE", m["ruri"], an)
+                m["auth_tried"] = True
+                self.cseq += 1
+                m["cseq"] = self.cseq
+                m["branch"] = "z9hG4bK" + rand_token(12)
+                await self._send(self._build_message(auth))
+                log("debug", f"[{self.name}] -> MESSAGE (auth)")
+            return
+        ok = 200 <= code < 300
+        STATE["last_open"] = {"ok": ok, "text": m.get("text"),
+                              "detail": start, "time": now_iso()}
+        if ok:
+            log("info", f"[{self.name}] ✅ apertura aceptada: {start}")
+        else:
+            log("warn", f"[{self.name}] apertura rechazada: {start}")
 
     async def _close(self):
         try:
@@ -989,10 +1050,17 @@ async function startCall(cid){
 }
 async function hangcall(){try{await fetch('hangup',{method:'POST'})}catch(e){}}
 async function dtmf(dg){try{const r=await fetch('dtmf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({digit:dg})});const d=await r.json();if(!d.ok)alert(d.error||d.msg||'')}catch(e){}}
+async function openDoor(c,relay,btn){
+ var o=btn.textContent;btn.disabled=true;btn.textContent='…';
+ try{const r=await fetch('open',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contact_id:c.contact_id,relay:relay})});
+  const d=await r.json();btn.textContent=d.ok?'✓ enviado':'✗';
+ }catch(e){btn.textContent='✗ red'}
+ setTimeout(function(){btn.textContent=o;btn.disabled=false},2200);
+}
 async function act(btn){
  var c=CONTS[+btn.dataset.i],a=btn.dataset.a;
- // llamar y abrir arrancan una llamada: abrir = en la llamada enviar el DTMF de la placa
- await startCall(c.contact_id);
+ if(a=='open'){await openDoor(c,'MAIN',btn);}   // mensaje SIP unlock_main
+ else{await startCall(c.contact_id);}            // llamada SIP
 }
 function showCall(oc){
  var box=document.getElementById('callui');
@@ -1058,27 +1126,22 @@ async def start_panel():
         return web.json_response(STATE.get("contacts", []))
 
     async def open_door_route(request):
-        if not CLOUD.get("ready"):
-            return web.json_response({"ok": False, "error": "nube no configurada"}, status=400)
+        """Abre la puerta enviando un SIP MESSAGE (unlock_main / unlock_sec) a la
+        placa, que es el mecanismo oficial de la app MeetMe."""
         try:
             data = await request.json()
         except Exception:
             data = {}
-        home_id = data.get("home_id")
-        contact_id = data.get("contact_id")
-        relay = data.get("relay", "MAIN")
-        if not home_id or not contact_id:
-            return web.json_response({"ok": False, "error": "faltan home_id/contact_id"}, status=400)
-        token = await fermax_cloud.login(CLOUD["base"], CLOUD["email"],
-                                         CLOUD["password"], CLOUD["verify_tls"], log)
-        if not token:
-            return web.json_response({"ok": False, "error": "login falló"}, status=502)
-        st, body, path = await fermax_cloud.open_door(
-            CLOUD["base"], token, home_id, contact_id, relay, CLOUD["verify_tls"], log)
-        ok = 200 <= st < 300
-        log("info" if ok else "warn",
-            f"Abrir puerta contacto={contact_id} relay={relay} -> {st} ({path})")
-        return web.json_response({"ok": ok, "status": st, "detail": body[:200], "path": path})
+        c = _contact_by_id(data.get("contact_id"))
+        if not c:
+            return web.json_response({"ok": False, "error": "contacto no encontrado"}, status=404)
+        acc = _account_for(c)
+        if not acc:
+            return web.json_response({"ok": False, "error": "sin cuenta SIP"}, status=400)
+        relay = str(data.get("relay", "MAIN")).upper()
+        text = "unlock_sec" if relay in ("SECONDARY", "SEC", "2") else "unlock_main"
+        ok, msg = await acc.send_open(c.get("license"), text)
+        return web.json_response({"ok": ok, "msg": msg, "sent": text})
 
     async def dismiss(_):
         STATE["ringing"] = None

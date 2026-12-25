@@ -1,5 +1,11 @@
 # Cambios
 
+## 0.4.4 — Abrir puerta (mensaje SIP)
+- **ABRIR PUERTA resuelto** según la documentación oficial de Fermax: en la app MeetMe la apertura es por **mensaje SIP** (no DTMF ni REST): `unlock_main` (relé principal) / `unlock_sec` (secundario). *(En la placa: Security Settings → Output Settings → Output1/2 → Trigger by SMS; por defecto desde firmware 5.8.)*
+- El botón **Abrir puerta** envía ahora un **SIP MESSAGE** con ese texto a la placa (con autenticación proxy). **No necesita llamada previa.**
+- El teclado DTMF (RFC2833) se mantiene en la pantalla de llamada como extra, pero la apertura oficial es el mensaje.
+- Puertos confirmados por la KB: UDP 5060 / TCP 5223 / TLS 4443 (usamos TLS 4443).
+
 ## 0.4.3
 - **DTMF por RTP (RFC2833/telephone-event)**: el SDP de la placa negocia `telephone-event` y el SIP INFO daba `404 Not here`. Ahora el dígito se envía como RFC2833 por el flujo RTP de audio al relay (Asterisk), que es como la placa lo espera. El teclado del panel ya abre por este camino.
 - Descubierto: el media es **RTP/AVP sin cifrar** (no SRTP), audio PCMU/PCMA + vídeo H.264 desde un relay Asterisk (IP pública). Base lista para el visor de vídeo (v0.4.4).
