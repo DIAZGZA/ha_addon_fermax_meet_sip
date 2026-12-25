@@ -1,5 +1,8 @@
 # Cambios
 
+## 0.6.2 — Logo más grande
+- Logo en alta resolución (1000×360) para que se vea bien en el panel de información del add-on.
+
 ## 0.6.1 — Documentación
 - Logo del add-on en la documentación (DOCS.md).
 

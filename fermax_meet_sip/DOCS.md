@@ -1,4 +1,4 @@
-<p align="center"><img src="logo.png" alt="Fermax MEET SIP" width="420"></p>
+<p align="center"><img src="logo.png" alt="Fermax MEET SIP" width="520"></p>
 
 # Fermax MEET SIP — documentación
 
