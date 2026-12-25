@@ -1,4 +1,4 @@
-<p align="center"><img src="logo.png" alt="Fermax MEET SIP" width="520"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/DIAZGZA/ha_addon_fermax_meet_sip/main/fermax_meet_sip/logo.png" alt="Fermax MEET SIP" width="520"></p>
 
 # Fermax MEET SIP — documentación
 
