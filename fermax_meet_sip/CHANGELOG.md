@@ -1,5 +1,8 @@
 # Cambios
 
+## 0.6.4 — Panel Waveshare completo y flasheable
+- El ejemplo `examples/esphome-waveshare7-fermax.yaml` pasa a ser una **configuración autónoma y flasheable**: incluye el hardware de la Waveshare ESP32-S3-Touch-LCD-7 (display mipi_rgb 800×480, touch GT911, expansor CH422G) + el panel Fermax (reposo con reloj y botón de llamar; pantalla de llamada con foto del visitante y botones Atender/Abrir/Abrir 2ª/Colgar). Despierta la pantalla al sonar.
+
 ## 0.6.3 — Ejemplo ESPHome (panel Waveshare)
 - Ejemplo completo de panel para **Waveshare ESP32-S3-Touch-LCD-7** en `examples/esphome-waveshare7-fermax.yaml` (imagen del visitante, sondeo de estado y botones Atender/Abrir/Colgar por la API 8098).
 

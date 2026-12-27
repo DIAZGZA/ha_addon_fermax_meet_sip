@@ -158,9 +158,12 @@ tendrás **vídeo y audio completos**, igual que en el móvil.
 
 ### Waveshare **ESP32-S3-Touch-LCD-7** (ESPHome)
 El ESP32 **no decodifica H.264 en vivo**, pero sí muestra la **instantánea** y los
-botones. Hay un **ejemplo completo** listo para unir a tu YAML en
-[`examples/esphome-waveshare7-fermax.yaml`](examples/esphome-waveshare7-fermax.yaml)
-(imagen del visitante, sondeo de estado y página con botones). Ejemplo mínimo
+botones. Hay una **configuración completa y flasheable** en
+[`examples/esphome-waveshare7-fermax.yaml`](examples/esphome-waveshare7-fermax.yaml):
+incluye el hardware de la placa (display `mipi_rgb` 800×480, touch GT911, expansor
+CH422G) y el panel Fermax (foto del visitante, sondeo de estado y botones
+Atender/Abrir/Colgar). Rellena la IP de tu HA y el `api_token`, pon `wifi_ssid`/
+`wifi_password` en los secretos de ESPHome y flashea. Resumen de las piezas clave
 (ESPHome, con LVGL/`online_image`):
 
 ```yaml
