@@ -156,6 +156,10 @@ Endpoints (`http://IP_DE_HA:8098/...`):
 Es el más fácil: en su navegador/webview abre la URL del panel del add-on (ingress) y
 tendrás **vídeo y audio completos**, igual que en el móvil.
 
+> Guía completa de NSPanel (Pro y original), con `rest_command`, botones y la
+> automatización del evento, en
+> [`examples/nspanel-fermax.md`](examples/nspanel-fermax.md).
+
 ### Waveshare **ESP32-S3-Touch-LCD-7** (ESPHome)
 El ESP32 **no decodifica H.264 en vivo**, pero sí muestra la **instantánea** y los
 botones. Hay una **configuración completa y flasheable** en
