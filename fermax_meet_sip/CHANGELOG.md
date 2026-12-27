@@ -1,5 +1,8 @@
 # Cambios
 
+## 0.9.0 — Guía NSPanel
+- Nueva guía `examples/nspanel-fermax.md` para integrar Fermax en **NSPanel Pro** (vídeo completo abriendo el panel) y **NSPanel original** (texto + botones): rest_command, helpers de botones y automatización del evento fermax_meet_call.
+
 ## 0.8.0 — Teclado para llamar por número
 - Nuevo **teclado numérico** en el panel: marca el número (licencia) de un usuario o placa y pulsa **Llamar** para llamar directamente, sin tenerlo en los contactos.
 - La acción `/call` acepta ahora `license` directa (además de `contact_id`).
