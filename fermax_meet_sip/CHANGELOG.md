@@ -1,5 +1,8 @@
 # Cambios
 
+## 0.9.2 — Etiqueta «conserje»
+- El tipo `CONCIERGE` se muestra como **conserje** (como en la app MeetMe), no «conserjería».
+
 ## 0.9.1 — Tipos de contacto en español
 - Los contactos muestran el tipo en español: `CONCIERGE` → **conserjería**, `HOME` → **usuario** (antes salía el valor en crudo de la nube).
 

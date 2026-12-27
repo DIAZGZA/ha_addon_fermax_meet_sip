@@ -1197,7 +1197,7 @@ async function loadContacts(){
  box.innerHTML=CONTS.map(function(c,i){
   var b='<button class=act data-i='+i+' data-a=call>Llamar</button>';
   if(c.placa){b+='<button class="act door" data-i='+i+' data-a=open>Abrir puerta</button>';}
-  var traw=String(c.type||'usuario');var tmap={CONCIERGE:'conserjería',HOME:'usuario',GUARD:'conserjería'};
+  var traw=String(c.type||'usuario');var tmap={CONCIERGE:'conserje',HOME:'usuario',GUARD:'conserje'};
   var tag=c.placa?'placa':(tmap[traw.toUpperCase()]||esc(traw.toLowerCase()));
   return '<div class=acc><div><b>'+esc(c.name)+'</b><br><small>'+esc(c.license||'')+' · '+tag+'</small></div><div class=actions>'+b+'</div></div>';
  }).join('');
