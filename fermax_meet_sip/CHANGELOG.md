@@ -1,5 +1,8 @@
 # Cambios
 
+## 0.9.1 — Tipos de contacto en español
+- Los contactos muestran el tipo en español: `CONCIERGE` → **conserjería**, `HOME` → **usuario** (antes salía el valor en crudo de la nube).
+
 ## 0.9.0 — Guía NSPanel
 - Nueva guía `examples/nspanel-fermax.md` para integrar Fermax en **NSPanel Pro** (vídeo completo abriendo el panel) y **NSPanel original** (texto + botones): rest_command, helpers de botones y automatización del evento fermax_meet_call.
 
