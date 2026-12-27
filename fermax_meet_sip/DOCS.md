@@ -158,7 +158,10 @@ tendrás **vídeo y audio completos**, igual que en el móvil.
 
 ### Waveshare **ESP32-S3-Touch-LCD-7** (ESPHome)
 El ESP32 **no decodifica H.264 en vivo**, pero sí muestra la **instantánea** y los
-botones. Ejemplo mínimo (ESPHome, con LVGL/`online_image`):
+botones. Hay un **ejemplo completo** listo para unir a tu YAML en
+[`examples/esphome-waveshare7-fermax.yaml`](examples/esphome-waveshare7-fermax.yaml)
+(imagen del visitante, sondeo de estado y página con botones). Ejemplo mínimo
+(ESPHome, con LVGL/`online_image`):
 
 ```yaml
 # Imagen del visitante (se refresca sola)

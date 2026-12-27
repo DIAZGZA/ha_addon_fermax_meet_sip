@@ -1,5 +1,8 @@
 # Cambios
 
+## 0.6.3 — Ejemplo ESPHome (panel Waveshare)
+- Ejemplo completo de panel para **Waveshare ESP32-S3-Touch-LCD-7** en `examples/esphome-waveshare7-fermax.yaml` (imagen del visitante, sondeo de estado y botones Atender/Abrir/Colgar por la API 8098).
+
 ## 0.6.2 — Logo más grande
 - Logo en alta resolución (1000×360) para que se vea bien en el panel de información del add-on.
 

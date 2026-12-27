@@ -1,0 +1,187 @@
+# ============================================================================
+#  Fermax MEET — panel para Waveshare ESP32-S3-Touch-LCD-7 (ESPHome)
+# ----------------------------------------------------------------------------
+#  Esto es la parte ESPECÍFICA de Fermax. Pégala/únela a tu YAML de la Waveshare
+#  que YA funcione (display RGB 800x480, touchscreen GT911, wifi, api/ota).
+#  Si no tienes uno, pásame tu YAML de la Waveshare y te lo entrego ya montado.
+#
+#  Qué añade:
+#   - Cliente HTTP a la API del add-on (puerto 8098).
+#   - Imagen del visitante (snapshot JPEG del vídeo de la placa).
+#   - Sondeo del estado cada 1 s (si suena / si hay llamada en curso).
+#   - Scripts de acción: atender, rechazar, abrir, colgar, llamar.
+#   - Ejemplo de página LVGL con los botones.
+#
+#  Rellena las 3 variables de abajo y asegúrate de poner el MISMO api_token
+#  que pusiste en la configuración del add-on.
+# ============================================================================
+
+substitutions:
+  fermax_host: "192.168.1.50"            # <-- IP de TU Home Assistant (cámbiala)
+  fermax_port: "8098"                     # puerto de la API del add-on
+  fermax_token: "PON_AQUI_TU_API_TOKEN"   # el mismo api_token del add-on
+
+# ---------------------------------------------------------------- cliente HTTP
+http_request:
+  useragent: esphome/fermax-panel
+  timeout: 5s
+  verify_ssl: false
+
+# -------------------------------------------- imagen del visitante (snapshot)
+# 480x360 en RGB565 ≈ 345 KB -> va en PSRAM. La refrescamos solo cuando hay
+# llamada (ver el interval de abajo) para no cargar la red sin necesidad.
+online_image:
+  - id: visitor_img
+    url: "http://${fermax_host}:${fermax_port}/api/snapshot.jpg?token=${fermax_token}"
+    format: JPEG
+    type: RGB565
+    resize: 480x360
+    update_interval: never
+
+# --------------------------------------------------- estado global de llamada
+globals:
+  - id: fermax_ringing
+    type: bool
+    restore_value: no
+    initial_value: "false"
+  - id: fermax_incall
+    type: bool
+    restore_value: no
+    initial_value: "false"
+  - id: fermax_last_page       # 0 = reposo, 1 = llamada (evita refrescar de más)
+    type: int
+    restore_value: no
+    initial_value: "0"
+
+text_sensor:
+  - platform: template
+    id: fermax_caller
+    name: "Fermax: quién llama"
+
+# ------------------------------------------------- sondeo del estado cada 1 s
+interval:
+  - interval: 1s
+    then:
+      - http_request.get:
+          url: "http://${fermax_host}:${fermax_port}/api/state?token=${fermax_token}"
+          capture_response: true
+          on_response:
+            then:
+              - lambda: |-
+                  if (response->status_code != 200) return;
+                  json::parse_json(body, [](JsonObject root) -> bool {
+                    id(fermax_ringing) = root["ringing"] | false;
+                    id(fermax_incall)  = root["in_call"] | false;
+                    const char* c = root["caller"] | "";
+                    id(fermax_caller).publish_state(c);
+                    return true;
+                  });
+      # ¿hay actividad? refresca la foto y muestra la página de llamada
+      - if:
+          condition:
+            lambda: "return id(fermax_ringing) || id(fermax_incall);"
+          then:
+            - lambda: "id(visitor_img).update();"
+            - if:
+                condition:
+                  lambda: "return id(fermax_last_page) != 1;"
+                then:
+                  - lvgl.page.show: page_call
+                  - lambda: "id(fermax_last_page) = 1;"
+          else:
+            - if:
+                condition:
+                  lambda: "return id(fermax_last_page) != 0;"
+                then:
+                  - lvgl.page.show: page_idle
+                  - lambda: "id(fermax_last_page) = 0;"
+
+# ------------------------------------------------------- scripts de acción
+script:
+  - id: fermax_answer
+    then:
+      - http_request.get: "http://${fermax_host}:${fermax_port}/api/answer?token=${fermax_token}"
+  - id: fermax_reject
+    then:
+      - http_request.get: "http://${fermax_host}:${fermax_port}/api/reject?token=${fermax_token}"
+  - id: fermax_open
+    then:
+      - http_request.get: "http://${fermax_host}:${fermax_port}/api/open?relay=MAIN&token=${fermax_token}"
+  - id: fermax_open_sec
+    then:
+      - http_request.get: "http://${fermax_host}:${fermax_port}/api/open?relay=SECONDARY&token=${fermax_token}"
+  - id: fermax_hangup
+    then:
+      - http_request.get: "http://${fermax_host}:${fermax_port}/api/hangup?token=${fermax_token}"
+  # Para llamar tú a una placa, pon la licencia de la placa:
+  - id: fermax_call_peatonal
+    then:
+      - http_request.get: "http://${fermax_host}:${fermax_port}/api/call?license=LICENCIA_PLACA&token=${fermax_token}"
+
+# ---------------------------------------------------- ejemplo de UI (LVGL)
+# NOTA: une estas páginas a tu bloque `lvgl:` existente. Aquí solo van las dos
+# páginas de Fermax; conserva el resto de tu interfaz.
+lvgl:
+  pages:
+    # ---- página de reposo (lo que quieras mostrar normalmente) ----
+    - id: page_idle
+      widgets:
+        - label:
+            align: CENTER
+            text: "Portero Fermax"
+            text_font: montserrat_28
+
+    # ---- página de llamada (foto del visitante + botones) ----
+    - id: page_call
+      widgets:
+        # foto del visitante
+        - image:
+            id: cam_widget
+            src: visitor_img
+            align: TOP_MID
+            y: 10
+        # quién llama
+        - label:
+            id: caller_label
+            align: TOP_MID
+            y: 378
+            text_font: montserrat_24
+            text: "Llamada entrante"
+        # fila de botones
+        - button:
+            align: BOTTOM_LEFT
+            x: 20
+            y: -20
+            width: 170
+            height: 70
+            widgets:
+              - label:
+                  align: CENTER
+                  text: "Atender"
+            on_click:
+              - script.execute: fermax_answer
+        - button:
+            align: BOTTOM_MID
+            y: -20
+            width: 170
+            height: 70
+            bg_color: 0x1D4ED8
+            widgets:
+              - label:
+                  align: CENTER
+                  text: "Abrir"
+            on_click:
+              - script.execute: fermax_open
+        - button:
+            align: BOTTOM_RIGHT
+            x: -20
+            y: -20
+            width: 170
+            height: 70
+            bg_color: 0xDC2626
+            widgets:
+              - label:
+                  align: CENTER
+                  text: "Colgar"
+            on_click:
+              - script.execute: fermax_hangup
