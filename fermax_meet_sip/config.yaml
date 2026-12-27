@@ -1,5 +1,5 @@
 name: "Fermax MEET SIP"
-version: "0.9.2"
+version: "0.10.0"
 slug: "fermax_meet_sip"
 description: "Videoportero Fermax MEET (app MeetMe) en Home Assistant: recibe y realiza llamadas SIP con vídeo y audio, abre la puerta, y se integra en paneles (panel web, ESP32 Waveshare, NSPanel)."
 url: "https://github.com/DIAZGZA/ha_addon_fermax_meet_sip"
@@ -32,6 +32,7 @@ options:
   register_expires: 300
   verify_tls: false
   api_token: ""
+  status_region: "europa"
   log_level: "debug"
 schema:
   fermax_email: str?
@@ -50,4 +51,5 @@ schema:
   register_expires: int(60,3600)
   verify_tls: bool
   api_token: str?
+  status_region: "list(europa|asia|america|todas)"
   log_level: "list(info|debug)"

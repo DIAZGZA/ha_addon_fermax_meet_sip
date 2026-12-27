@@ -1,5 +1,11 @@
 # Cambios
 
+## 0.10.0 — Registro de llamadas y estado de Fermax
+- Nuevo **registro de llamadas** en el panel: entrantes (sonando/atendida/rechazada/perdida), salientes (llamando/contestada/sin respuesta/finalizada) y **aperturas de puerta**, con hora.
+- Nueva tarjeta **Estado de Fermax MEET**: lee la página oficial de estado (status-es-meetme.fermax.io) y muestra el estado de cada servicio.
+- Nueva opción **`status_region`** (europa/asia/america/todas): el panel muestra siempre *Servicios Globales* + la zona elegida, sin recargar.
+- La API LAN (8098) incluye `fermax_ok`/`fermax_text` para los paneles ESP32/NSPanel.
+
 ## 0.9.2 — Etiqueta «conserje»
 - El tipo `CONCIERGE` se muestra como **conserje** (como en la app MeetMe), no «conserjería».
 

@@ -34,7 +34,13 @@ from datetime import datetime, timezone
 from urllib.parse import quote
 
 import fermax_cloud
+import fermax_status as fx_status
 import media as media_mod
+
+try:
+    import aiohttp
+except Exception:  # pragma: no cover
+    aiohttp = None
 
 try:
     from aiohttp import web
@@ -162,7 +168,29 @@ STATE = {
     "outcall": None,  # llamada SALIENTE en curso (Llamar/Abrir puerta)
     "last_open": None,  # resultado de la última apertura de puerta (SIP MESSAGE)
     "probe": False,     # muestra la sonda de registro (diagnóstico) en el panel
+    "history": [],      # registro de llamadas (entrantes/salientes/aperturas)
+    "fermax_status": {},  # estado de los servidores de Fermax MEET
 }
+
+
+def add_history(direction, name, kind="", result=""):
+    """Añade una entrada al registro de llamadas y devuelve su id.
+    direction: 'entrante' | 'saliente' | 'apertura'."""
+    e = {"id": rand_token(8), "time": now_iso(), "dir": direction,
+         "name": name or "?", "kind": kind or "", "result": result}
+    STATE["history"].insert(0, e)
+    del STATE["history"][100:]
+    return e["id"]
+
+
+def set_history(hid, result):
+    """Actualiza el resultado de una entrada del registro (por id)."""
+    if not hid:
+        return
+    for e in STATE["history"]:
+        if e["id"] == hid:
+            e["result"] = result
+            return
 
 # configuración de nube para acciones del panel (abrir puerta, etc.)
 CLOUD = {"ready": False}
@@ -409,6 +437,7 @@ class SipAccount:
                 "caller": caller, "kind": kind,
                 "license": user,
                 "our_tag": rand_token(8),
+                "hist": add_history("entrante", caller, kind, "sonando"),
             }
             # llamada entrante activa -> el panel mostrará "Atender llamada de …"
             STATE["ringing"] = {
@@ -431,6 +460,7 @@ class SipAccount:
             STATE["ringing"] = None      # se acabó la llamada entrante
             cid = get_header(headers, "Call-ID") or ""
             if self.inc and cid == self.inc.get("call_id"):
+                set_history(self.inc.get("hist"), "perdida")
                 self.inc = None          # cancelaron antes de atender
             # ¿es el BYE/CANCEL de nuestra llamada (saliente o entrante atendida)?
             if self.out and cid == self.out.get("call_id"):
@@ -786,6 +816,7 @@ class SipAccount:
             "is_placa": inc.get("kind") == "placa",
         }
         log("info", f"[{self.name}] llamada entrante CONTESTADA de {inc['caller']}")
+        set_history(inc.get("hist"), "atendida")
         STATE["ringing"] = None
         self.inc = None
         await self._start_media()
@@ -798,6 +829,7 @@ class SipAccount:
             return False, "no hay llamada entrante"
         await self._send(self._inc_build(603, "Decline"))
         log("info", f"[{self.name}] llamada entrante RECHAZADA de {inc['caller']}")
+        set_history(inc.get("hist"), "rechazada")
         STATE["ringing"] = None
         self.inc = None
         return True, "rechazada"
@@ -890,6 +922,9 @@ class SipAccount:
             except Exception:
                 pass
         o["state"] = state
+        hid = o.get("hist")
+        if hid and not o.get("incoming"):
+            set_history(hid, "finalizada" if o.get("answered") else "sin respuesta")
         self._update_outcall()
 
     def _update_outcall(self):
@@ -959,6 +994,9 @@ class SipAccount:
                           else "media" if code == 183 else "progreso")
             if code == 183:
                 await self._start_media()   # early media: ya hay vídeo/audio
+                if not o.get("incoming"):
+                    o["answered"] = True
+                    set_history(o.get("hist"), "contestada")
             self._update_outcall()
             return
         if 200 <= code < 300:
@@ -969,6 +1007,9 @@ class SipAccount:
                 o["remote_target"] = ct[p:end] if end > 0 else ct[p:].strip()
             await self._send(self._build_ack())
             o["state"] = "en curso"
+            if not o.get("incoming"):
+                o["answered"] = True
+                set_history(o.get("hist"), "contestada")
             log("info", f"[{self.name}] llamada CONTESTADA por {o['target']}")
             self._log_answer_sdp()
             await self._start_media()
@@ -1102,6 +1143,10 @@ PANEL = """<!doctype html><html lang=es><head><meta charset=utf-8>
  .ok{background:#065f46;color:#d1fae5}.bad{background:#7f1d1d;color:#fee2e2}
  .mid{background:#78350f;color:#fef3c7}
  .call{font-size:13px;padding:6px 0;border-bottom:1px solid #334155}
+ .hres{color:#cbd5e1;font-weight:600}
+ .fxg{font-size:12px;font-weight:700;color:#93c5fd;margin:8px 0 2px}
+ .fxs{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px;padding:4px 0;border-bottom:1px solid #1f2a3a}
+ .fxs .b{padding:2px 8px;font-size:11px}
  small{color:#94a3b8}
  pre{white-space:pre-wrap;font-size:11px;color:#94a3b8;max-height:220px;overflow:auto}
  .hd{display:flex;justify-content:space-between;align-items:center;margin:2px 0 8px}
@@ -1175,7 +1220,9 @@ PANEL = """<!doctype html><html lang=es><head><meta charset=utf-8>
   </div>
   <div class=hint>Marca el número (licencia) del usuario o placa y pulsa Llamar.</div>
  </div>
- <div class=card><div class=hd><h3>Llamadas recibidas</h3><button class=cpy onclick="cp('calls',this)">Copiar</button></div><div id=calls><small>ninguna todavía</small></div></div>
+ <div class=card><div class=hd><h3>Estado de Fermax MEET</h3><a id=fxlink class=cpy href="https://status-es-meetme.fermax.io/" target=_blank rel=noopener>Ver estado ↗</a></div><div id=fxstatus><small>—</small></div></div>
+ <div class=card><div class=hd><h3>Registro de llamadas</h3><button class=cpy onclick="cp('history',this)">Copiar</button></div><div id=history><small>sin actividad todavía</small></div></div>
+ <div class="card probe"><div class=hd><h3>Llamadas recibidas (detalle)</h3><button class=cpy onclick="cp('calls',this)">Copiar</button></div><div id=calls><small>ninguna todavía</small></div></div>
  <div class="card probe"><div class=hd><h3>Nube (discovery)</h3><button class=cpy onclick="cp('disc',this)">Copiar</button></div><pre id=disc><small>—</small></pre></div>
  <div class="card probe"><div class=hd><h3>Log</h3><button class=cpy onclick="cp('log',this)">Copiar</button></div><pre id=log></pre></div>
 </div>
@@ -1333,6 +1380,25 @@ async function tick(){
    `<div class=call><b>${esc(c.caller||c.account)}</b> <small>(${c.kind||'—'})</small> · ${c.time}`+
    ` <small>[audio:${c.has_audio?'sí':'no'} vídeo:${c.has_video?'sí':'no'}]</small></div>`).join('')
    :'<small>ninguna todavía</small>');
+  // registro de llamadas (entrantes / salientes / aperturas)
+  var H=d.history||[];var di={entrante:'📥',saliente:'📤',apertura:'🔓'};
+  document.getElementById('history').innerHTML=(H.length?H.map(function(h){
+   return `<div class=call>${di[h.dir]||'•'} <b>${esc(h.name)}</b> <small>(${esc(h.kind||h.dir)})</small> · <span class=hres>${esc(h.result||'')}</span> <small>${esc((h.time||'').replace('T',' ').slice(0,19))}</small></div>`;
+  }).join(''):'<small>sin actividad todavía</small>');
+  // estado de los servidores de Fermax MEET (Global + zona elegida)
+  var fs=d.fermax_status||{};
+  if(fs.overall){
+   var ov=fs.overall=='ok'?'ok':(fs.overall=='unknown'?'mid':'bad');
+   var fh='<div class=call><span class="b '+ov+'">'+esc(fs.overall_text||'')+'</span></div>';
+   (fs.clusters||[]).forEach(function(cl){
+    fh+='<div class=fxg>'+esc(cl.title)+'</div>';
+    (cl.services||[]).forEach(function(s){
+     var sc=s.status=='ok'?'ok':'bad';
+     fh+='<div class=fxs><span>'+esc(s.name)+'</span><span class="b '+sc+'">'+esc(s.status_text||s.status)+'</span></div>';
+    });
+   });
+   document.getElementById('fxstatus').innerHTML=fh;
+  }
   showRing(d.ringing);
   showCall(d.outcall);
   document.getElementById('disc').textContent=d.discovery&&Object.keys(d.discovery).length?JSON.stringify(d.discovery,null,1):'—';
@@ -1375,8 +1441,12 @@ async def start_panel():
         if not acc:
             return web.json_response({"ok": False, "error": "sin cuenta SIP"}, status=400)
         relay = str(data.get("relay", "MAIN")).upper()
-        text = "unlock_sec" if relay in ("SECONDARY", "SEC", "2") else "unlock_main"
+        sec = relay in ("SECONDARY", "SEC", "2")
+        text = "unlock_sec" if sec else "unlock_main"
         ok, msg = await acc.send_open(license, text)
+        name = (c.get("name") if c else None) or str(license)
+        res = ("abierta" if ok else "fallo") + (" (2ª puerta)" if sec else "")
+        add_history("apertura", name, "placa", res)
         return web.json_response({"ok": ok, "msg": msg, "sent": text})
 
     async def dismiss(_):
@@ -1419,6 +1489,9 @@ async def start_panel():
         if ok and acc.out:
             acc.out["is_placa"] = fermax_cloud.is_placa(c) if c else False
             acc.out["license"] = license
+            name = (c.get("name") if c else None) or str(license)
+            kind = "placa" if acc.out["is_placa"] else "usuario"
+            acc.out["hist"] = add_history("saliente", name, kind, "llamando")
             acc._update_outcall()
         return web.json_response({"ok": ok, "msg": msg})
 
@@ -1487,6 +1560,7 @@ async def start_panel():
             return web.json_response({"error": "token"}, status=403)
         oc = STATE.get("outcall") or {}
         rg = STATE.get("ringing") or {}
+        fs = STATE.get("fermax_status") or {}
         return web.json_response({
             "ringing": bool(STATE.get("ringing")),
             "caller": rg.get("caller"), "kind": rg.get("kind"),
@@ -1494,6 +1568,9 @@ async def start_panel():
             "in_call": bool(STATE.get("outcall")),
             "call_state": oc.get("state"), "call_target": oc.get("target"),
             "is_placa": oc.get("is_placa"), "incoming": oc.get("incoming"),
+            "fermax_ok": fs.get("overall") == "ok",
+            "fermax_status": fs.get("overall"),
+            "fermax_text": fs.get("overall_text"),
         })
 
     async def api_snapshot(request):
@@ -1603,6 +1680,48 @@ async def start_panel():
         log("warn", f"no se pudo abrir la API LAN (8098): {e}")
 
 
+def _norm(s):
+    import unicodedata
+    return (unicodedata.normalize("NFKD", s or "")
+            .encode("ascii", "ignore").decode().lower())
+
+
+# clave de región (configuración) -> subcadena a buscar en el título del grupo
+_REGION_SUB = {"europa": "europa", "asia": "asia", "america": "america"}
+
+
+async def fermax_status_loop(region):
+    """Cada 5 min descarga el estado de los servidores de Fermax MEET y deja en
+    STATE solo 'Servicios Globales' + la zona elegida en la configuración."""
+    if aiohttp is None:
+        log("warn", "aiohttp no disponible: no se mostrará el estado de Fermax")
+        return
+    region = str(region or "europa").lower()
+    sub = _REGION_SUB.get(region)
+    allr = region in ("todas", "all", "")
+    while True:
+        try:
+            async with aiohttp.ClientSession() as s:
+                data = await fx_status.fetch_status(s)
+            cl = []
+            for c in data.get("clusters", []):
+                t = _norm(c.get("title"))
+                if allr or "global" in t or (sub and sub in t):
+                    cl.append(c)
+            data["clusters"] = cl
+            data["region"] = region
+            STATE["fermax_status"] = data
+            log("debug", f"Estado Fermax: {data.get('overall')} ({len(cl)} grupos)")
+        except Exception as e:
+            log("warn", f"estado de Fermax no disponible: {e}")
+            STATE["fermax_status"] = {
+                "overall": "unknown",
+                "overall_text": "Estado no disponible",
+                "clusters": [], "url": fx_status.STATUS_URL, "region": region,
+            }
+        await asyncio.sleep(300)
+
+
 async def main():
     opts = load_options()
     answer_mode = opts.get("answer_mode", "observe")
@@ -1614,9 +1733,11 @@ async def main():
     password = str(opts.get("fermax_password", ""))
     api_base = str(opts.get("api_base") or "https://meetmestream.fermax.io").strip()
     STATE["probe"] = bool(opts.get("sonda_registro", False))
+    status_region = str(opts.get("status_region", "europa") or "europa").lower()
 
     log("info", f"Arranque Fermax MEET SIP; modo={answer_mode}")
     await start_panel()
+    asyncio.ensure_future(fermax_status_loop(status_region))
 
     # --- modo nube: login con email+contraseña y obtener credenciales SIP ---
     if email and password:

@@ -50,6 +50,7 @@ fermax_email: "tu-email@dominio.com"     # el de tu cuenta Fermax MeetMe
 fermax_password: "tu-contraseña"         # la que creaste al darte de alta
 answer_mode: "observe"  # observe = no interfiere (responde 480) · ring = responde 180
 verify_tls: false
+status_region: "europa"  # zona de Fermax a mostrar: europa | asia | america | todas
 log_level: "debug"
 # accounts: []   # (opcional) solo si quieres meter credenciales SIP a mano
 ```
@@ -92,8 +93,15 @@ accounts:
 ## Panel
 
 Abre el add-on (icono **Fermax MEET** en el menú lateral). Verás:
-- **Cuentas**: estado de registro (`REGISTRADO` / `FALLO` / `CONECTANDO`).
-- **Llamadas recibidas**: cada timbrazo con hora, origen y si trae audio/vídeo.
+- **Contactos**: placas y usuarios de tu vivienda (Llamar / Abrir puerta).
+- **Llamar por número**: teclea una licencia y llama directamente.
+- **Estado de Fermax MEET**: estado de los servidores de Fermax (servicio de
+  desvío de llamadas, autenticación, apertura de puerta…). Muestra siempre
+  *Servicios Globales* + la zona elegida en `status_region`. Se actualiza solo
+  cada 5 minutos leyendo la página oficial `status-es-meetme.fermax.io`.
+- **Registro de llamadas**: historial de entrantes (sonando / atendida /
+  rechazada / perdida), salientes (llamando / contestada / sin respuesta /
+  finalizada) y **aperturas de puerta**, con la hora.
 - **Log** en vivo.
 
 ## Evento en Home Assistant
@@ -144,7 +152,7 @@ Endpoints (`http://IP_DE_HA:8098/...`):
 
 | Ruta | Qué hace |
 |------|----------|
-| `GET /api/state` | Estado: si suena, quién llama, si hay llamada en curso |
+| `GET /api/state` | Estado: si suena, quién llama, si hay llamada en curso, y estado de los servidores Fermax (`fermax_ok`/`fermax_text`) |
 | `GET /api/snapshot.jpg` | **Instantánea** del vídeo actual (JPEG, ~2 fps) |
 | `GET /api/answer` | Atiende la llamada entrante |
 | `GET /api/reject` | Rechaza la llamada entrante |
