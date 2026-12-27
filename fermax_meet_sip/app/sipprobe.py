@@ -1137,6 +1137,7 @@ PANEL = """<!doctype html><html lang=es><head><meta charset=utf-8>
  #cam{width:100%;max-width:380px;aspect-ratio:4/3;background:#000;border-radius:12px;margin:8px 0}
  .rbox.call{max-width:440px}
  .probe{display:none}
+ .dialv{background:#0b1220;border:1px solid #334155;border-radius:10px;padding:12px;margin-bottom:10px;text-align:center;font-size:24px;letter-spacing:3px;color:#e2e8f0;min-height:30px}
 </style>
 <script src="vendor/hls.min.js"></script></head><body>
 <div id=callui><div class="rbox call">
@@ -1164,6 +1165,16 @@ PANEL = """<!doctype html><html lang=es><head><meta charset=utf-8>
 <div class=wrap>
  <div class="card probe"><div class=hd><h3>Cuentas</h3><button class=cpy onclick="cp('accs',this)">Copiar</button></div><div id=accs>…</div></div>
  <div class=card><div class=hd><h3>Contactos</h3><button class=cpy onclick="cp('conts',this)">Copiar</button></div><div id=conts><small>—</small></div></div>
+ <div class=card><div class=hd><h3>Llamar por número</h3></div>
+  <div id=dialv class=dialv>—</div>
+  <div class=keys>
+   <button class=key onclick="dkey('1')">1</button><button class=key onclick="dkey('2')">2</button><button class=key onclick="dkey('3')">3</button>
+   <button class=key onclick="dkey('4')">4</button><button class=key onclick="dkey('5')">5</button><button class=key onclick="dkey('6')">6</button>
+   <button class=key onclick="dkey('7')">7</button><button class=key onclick="dkey('8')">8</button><button class=key onclick="dkey('9')">9</button>
+   <button class=key onclick="dback()">⌫</button><button class=key onclick="dkey('0')">0</button><button class=key style=background:#16a34a onclick="dialcall()">Llamar</button>
+  </div>
+  <div class=hint>Marca el número (licencia) del usuario o placa y pulsa Llamar.</div>
+ </div>
  <div class=card><div class=hd><h3>Llamadas recibidas</h3><button class=cpy onclick="cp('calls',this)">Copiar</button></div><div id=calls><small>ninguna todavía</small></div></div>
  <div class="card probe"><div class=hd><h3>Nube (discovery)</h3><button class=cpy onclick="cp('disc',this)">Copiar</button></div><pre id=disc><small>—</small></pre></div>
  <div class="card probe"><div class=hd><h3>Log</h3><button class=cpy onclick="cp('log',this)">Copiar</button></div><pre id=log></pre></div>
@@ -1198,6 +1209,17 @@ async function startCall(cid){
  }catch(e){alert('Error de red al llamar')}
 }
 async function hangcall(){try{await fetch('hangup',{method:'POST'})}catch(e){}}
+// ---- teclado numérico: llamar por número (licencia) ----
+var DIAL='';
+function dshow(){document.getElementById('dialv').textContent=DIAL||'—';}
+function dkey(n){if(DIAL.length<12){DIAL+=n;dshow();}}
+function dback(){DIAL=DIAL.slice(0,-1);dshow();}
+async function dialcall(){
+ if(!DIAL){return;}
+ try{const r=await fetch('call',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({license:DIAL})});
+  const d=await r.json();if(!d.ok){alert('No se pudo llamar: '+(d.error||d.msg||''));}else{DIAL='';dshow();}
+ }catch(e){alert('Error de red al llamar')}
+}
 async function dtmf(dg){try{const r=await fetch('dtmf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({digit:dg})});const d=await r.json();if(!d.ok)alert(d.error||d.msg||'')}catch(e){}}
 async function openDoor(c,relay,btn){
  var o=btn.textContent;btn.disabled=true;btn.textContent='…';
@@ -1385,15 +1407,17 @@ async def start_panel():
         except Exception:
             data = {}
         c = _contact_by_id(data.get("contact_id"))
-        if not c:
+        # permite marcar un número (licencia) directamente desde el teclado
+        license = data.get("license") or (c.get("license") if c else None)
+        if not license:
             return web.json_response({"ok": False, "error": "contacto no encontrado"}, status=404)
         acc = _account_for(c)
         if not acc:
             return web.json_response({"ok": False, "error": "sin cuenta SIP"}, status=400)
-        ok, msg = await acc.place_call(c.get("license"))
+        ok, msg = await acc.place_call(license)
         if ok and acc.out:
-            acc.out["is_placa"] = fermax_cloud.is_placa(c)
-            acc.out["license"] = c.get("license")
+            acc.out["is_placa"] = fermax_cloud.is_placa(c) if c else False
+            acc.out["license"] = license
             acc._update_outcall()
         return web.json_response({"ok": ok, "msg": msg})
 

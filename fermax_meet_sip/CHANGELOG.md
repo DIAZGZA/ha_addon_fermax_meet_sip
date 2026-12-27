@@ -1,5 +1,9 @@
 # Cambios
 
+## 0.8.0 — Teclado para llamar por número
+- Nuevo **teclado numérico** en el panel: marca el número (licencia) de un usuario o placa y pulsa **Llamar** para llamar directamente, sin tenerlo en los contactos.
+- La acción `/call` acepta ahora `license` directa (además de `contact_id`).
+
 ## 0.7.0 — Panel más limpio
 - El panel muestra por defecto solo el videoportero (Contactos, Llamadas y la pantalla de llamada). Las tarjetas de diagnóstico quedan ocultas para una interfaz más clara.
 
