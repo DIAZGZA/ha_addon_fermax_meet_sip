@@ -1405,7 +1405,7 @@ async function tick(){
   document.getElementById('log').textContent=d.log.slice(0,80).join('\\n');
   // sonda de registro: muestra las tarjetas de diagnóstico solo si está activada
   var pr=document.querySelectorAll('.probe');
-  for(var i=0;i<pr.length;i++)pr[i].style.display=d.probe?'':'none';
+  for(var i=0;i<pr.length;i++)pr[i].style.display=d.probe?'block':'none';
  }catch(e){}
 }
 loadContacts();tick();setInterval(tick,2000);

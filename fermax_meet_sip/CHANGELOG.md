@@ -1,5 +1,8 @@
 # Cambios
 
+## 0.10.1 — Arreglo visibilidad de la sonda
+- Corrige que las tarjetas de diagnóstico (Cuentas/Nube/Log) no se mostraban aunque `sonda_registro` estuviera activada: se ponía `display=''` y volvía a la regla CSS que las oculta; ahora se fuerza `display:block`.
+
 ## 0.10.0 — Registro de llamadas y estado de Fermax
 - Nuevo **registro de llamadas** en el panel: entrantes (sonando/atendida/rechazada/perdida), salientes (llamando/contestada/sin respuesta/finalizada) y **aperturas de puerta**, con hora.
 - Nueva tarjeta **Estado de Fermax MEET**: lee la página oficial de estado (status-es-meetme.fermax.io) y muestra el estado de cada servicio.
