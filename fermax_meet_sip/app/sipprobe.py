@@ -161,6 +161,7 @@ STATE = {
     "ringing": None,  # llamada entrante en curso (para el aviso del panel)
     "outcall": None,  # llamada SALIENTE en curso (Llamar/Abrir puerta)
     "last_open": None,  # resultado de la última apertura de puerta (SIP MESSAGE)
+    "probe": False,     # muestra la sonda de registro (diagnóstico) en el panel
 }
 
 # configuración de nube para acciones del panel (abrir puerta, etc.)
@@ -1135,6 +1136,7 @@ PANEL = """<!doctype html><html lang=es><head><meta charset=utf-8>
  .hint{color:#94a3b8;font-size:12px;margin-top:6px}
  #cam{width:100%;max-width:380px;aspect-ratio:4/3;background:#000;border-radius:12px;margin:8px 0}
  .rbox.call{max-width:440px}
+ .probe{display:none}
 </style>
 <script src="vendor/hls.min.js"></script></head><body>
 <div id=callui><div class="rbox call">
@@ -1158,13 +1160,13 @@ PANEL = """<!doctype html><html lang=es><head><meta charset=utf-8>
   <button class="rbtn rej" onclick="rechazar()">Rechazar</button>
  </div>
 </div></div>
-<header>🔔 Fermax MEET SIP — sonda de registro</header>
+<header>🔔 Fermax MEET</header>
 <div class=wrap>
- <div class=card><div class=hd><h3>Cuentas</h3><button class=cpy onclick="cp('accs',this)">Copiar</button></div><div id=accs>…</div></div>
+ <div class="card probe"><div class=hd><h3>Cuentas</h3><button class=cpy onclick="cp('accs',this)">Copiar</button></div><div id=accs>…</div></div>
  <div class=card><div class=hd><h3>Contactos</h3><button class=cpy onclick="cp('conts',this)">Copiar</button></div><div id=conts><small>—</small></div></div>
  <div class=card><div class=hd><h3>Llamadas recibidas</h3><button class=cpy onclick="cp('calls',this)">Copiar</button></div><div id=calls><small>ninguna todavía</small></div></div>
- <div class=card><div class=hd><h3>Nube (discovery)</h3><button class=cpy onclick="cp('disc',this)">Copiar</button></div><pre id=disc><small>—</small></pre></div>
- <div class=card><div class=hd><h3>Log</h3><button class=cpy onclick="cp('log',this)">Copiar</button></div><pre id=log></pre></div>
+ <div class="card probe"><div class=hd><h3>Nube (discovery)</h3><button class=cpy onclick="cp('disc',this)">Copiar</button></div><pre id=disc><small>—</small></pre></div>
+ <div class="card probe"><div class=hd><h3>Log</h3><button class=cpy onclick="cp('log',this)">Copiar</button></div><pre id=log></pre></div>
 </div>
 <script>
 function cp(id,btn){
@@ -1312,6 +1314,9 @@ async function tick(){
   showCall(d.outcall);
   document.getElementById('disc').textContent=d.discovery&&Object.keys(d.discovery).length?JSON.stringify(d.discovery,null,1):'—';
   document.getElementById('log').textContent=d.log.slice(0,80).join('\\n');
+  // sonda de registro: muestra las tarjetas de diagnóstico solo si está activada
+  var pr=document.querySelectorAll('.probe');
+  for(var i=0;i<pr.length;i++)pr[i].style.display=d.probe?'':'none';
  }catch(e){}
 }
 loadContacts();tick();setInterval(tick,2000);
@@ -1583,6 +1588,7 @@ async def main():
     email = str(opts.get("fermax_email", "")).strip()
     password = str(opts.get("fermax_password", ""))
     api_base = str(opts.get("api_base") or "https://meetmestream.fermax.io").strip()
+    STATE["probe"] = bool(opts.get("sonda_registro", False))
 
     log("info", f"Arranque Fermax MEET SIP; modo={answer_mode}")
     await start_panel()
