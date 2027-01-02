@@ -1,5 +1,8 @@
 # Cambios
 
+## 0.11.5 — Vídeo: keepalive con payload (fuerza el latching en Asterisk)
+- El keepalive de vídeo llevaba **solo cabecera RTP** (sin payload); Asterisk descartaba esos paquetes y **no aprendía nuestra IP de vídeo** (symmetric RTP), por eso seguía `rx vídeo=0` aunque el audio sí llegaba. Ahora el keepalive de vídeo lleva **payload mínimo** y va a ritmo constante (cada 100 ms), para que Asterisk latche el vídeo y nos lo envíe.
+
 ## 0.11.4 — Vídeo: oferta SDP en sendrecv (arregla "rx vídeo=0")
 - El vídeo se ofrece ahora como **`a=sendrecv`** (antes `recvonly`). Con `recvonly`, el relay de Fermax (Asterisk) enviaba el vídeo a la IP anunciada (la privada del contenedor) y se perdía (`media: rx vídeo=0`, aunque el audio sí llegaba). Con `sendrecv` + el keepalive de vídeo, Asterisk hace **symmetric RTP** también con el vídeo (aprende la IP pública real) y lo envía al add-on. Aplica a llamadas entrantes y salientes.
 

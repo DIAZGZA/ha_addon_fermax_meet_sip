@@ -160,19 +160,21 @@ class MediaSession:
                 else:
                     payload = silence
                 hdr = struct.pack("!BBHII", 0x80, self.apt, self._seq, self._ts, self._ssrc)
-                # keepalive de vídeo: seguido los primeros ~3s (para latchar antes)
-                # y luego cada ~0,5s. Secuencia/timestamp propios del vídeo.
-                vka = self.relay_ip and self.vport and (
-                    (n < 150 and n % 5 == 0) or (n % 25 == 0))
+                # keepalive de vídeo cada 100 ms CON payload (no solo cabecera):
+                # Asterisk descarta los RTP sin payload y no aprende nuestra IP de
+                # vídeo (symmetric RTP), por eso no nos enviaba el vídeo. Con un
+                # payload mínimo válido sí latcha y refresca el NAT del vídeo.
+                vka = self.relay_ip and self.vport and (n % 5 == 0)
                 try:
                     if self.relay_ip and self.aport:
                         self.aud.sendto(hdr + payload, (self.relay_ip, self.aport))
                     if vka:
                         self._vseq = (self._vseq + 1) & 0xFFFF
-                        self._vts = (self._vts + 3000) & 0xFFFFFFFF
+                        self._vts = (self._vts + 9000) & 0xFFFFFFFF
                         vh = struct.pack("!BBHII", 0x80, self.vpt,
                                          self._vseq, self._vts, self._ssrc + 1)
-                        self.vid.sendto(vh, (self.relay_ip, self.vport))
+                        self.vid.sendto(vh + b"\x00\x00\x00\x00",
+                                        (self.relay_ip, self.vport))
                 except Exception:
                     pass
                 if n % 250 == 0:   # cada ~5s: cuántos paquetes RTP llegan de la placa
