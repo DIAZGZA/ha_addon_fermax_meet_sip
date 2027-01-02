@@ -1,5 +1,8 @@
 # Cambios
 
+## 0.10.4 — Botón Abrir puerta en las placas
+- En la lista de **Contactos**, las **placas** vuelven a tener un botón **🚪 Abrir** junto a **CALL**, para abrir la puerta/cancela **directamente, sin tener que llamar** (envía `unlock_main`). Los usuarios/conserje siguen solo con CALL.
+
 ## 0.10.3 — Panel con estilo tipo tarjeta (Contactos + pantalla de llamada)
 - **Contactos** rediseñados como lista limpia: **icono + nombre + botón CALL** (placa 🔔, conserje 🛎️, usuario 📞). Pensado para paneles/NSPanel.
 - **Pantalla de llamada** rediseñada: el **vídeo ocupa toda la pantalla**, con cabecera (título + **cronómetro** mm:ss) y una **barra inferior de controles**: Oír, Hablar (se pone en rojo al hablar), **🚪 Abrir** y **📞 Colgar**.

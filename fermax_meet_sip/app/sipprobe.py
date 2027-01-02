@@ -1172,6 +1172,8 @@ PANEL = """<!doctype html><html lang=es><head><meta charset=utf-8>
  .callbtn{flex:0 0 auto;background:transparent;border:0;color:#38bdf8;font-size:14px;font-weight:800;letter-spacing:.5px;cursor:pointer;padding:8px 10px;border-radius:8px}
  .callbtn:hover{background:#13233b;color:#7dd3fc}
  .callbtn:active{transform:scale(.96)}
+ .callbtn.door{color:#93c5fd;font-size:18px;padding:8px 12px}
+ .callbtn.door:hover{background:#13233b}
  #ring{display:none;position:fixed;inset:0;background:rgba(2,6,23,.92);z-index:50;
    align-items:center;justify-content:center}
  #ring.on{display:flex}
@@ -1282,9 +1284,10 @@ async function loadContacts(){
   else if(tU=='CONCIERGE'||tU=='GUARD'){ico='🛎️';cls='conc';}
   var tmap={CONCIERGE:'conserje',HOME:'usuario',GUARD:'conserje'};
   var tag=c.placa?'placa':(tmap[tU]||esc(traw.toLowerCase()));
+  var openb=c.placa?'<button class="callbtn door" data-i='+i+' data-a=open title="Abrir puerta">🚪</button>':'';
   return '<div class=crow><span class="cico '+cls+'">'+ico+'</span>'+
    '<div class=cinfo><b>'+esc(c.name)+'</b><small>'+esc(c.license||'')+' · '+tag+'</small></div>'+
-   '<button class=callbtn data-i='+i+' data-a=call>CALL</button></div>';
+   '<button class=callbtn data-i='+i+' data-a=call>CALL</button>'+openb+'</div>';
  }).join('');
  var btns=box.querySelectorAll('[data-a]');
  for(var k=0;k<btns.length;k++){btns[k].onclick=function(){act(this)}}
