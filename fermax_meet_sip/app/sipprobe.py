@@ -38,6 +38,11 @@ import fermax_status as fx_status
 import media as media_mod
 
 try:
+    import mqtt_bridge
+except Exception:  # pragma: no cover
+    mqtt_bridge = None
+
+try:
     import aiohttp
 except Exception:  # pragma: no cover
     aiohttp = None
@@ -194,6 +199,7 @@ def set_history(hid, result):
 
 # configuración de nube para acciones del panel (abrir puerta, etc.)
 CLOUD = {"ready": False}
+MQTT = None   # puente MQTT (descubrimiento), si mqtt_discovery está activo
 
 # cuentas SIP activas por nombre (para lanzar llamadas desde el panel)
 ACCOUNTS = {}
@@ -1733,6 +1739,78 @@ async def start_panel():
                     + ("(protegida con token)" if API_TOKEN else "(SIN token; pon api_token para proteger la apertura)"))
     except Exception as e:
         log("warn", f"no se pudo abrir la API LAN (8098): {e}")
+
+    # --- MQTT discovery (opcional) -----------------------------------------
+    if bool((load_options() or {}).get("mqtt_discovery", True)) and mqtt_bridge \
+            and mqtt_bridge.available():
+        def _mqtt_states():
+            accts = STATE.get("accounts", {})
+            registered = any(str(a.get("status")) == "REGISTRADO"
+                             for a in accts.values())
+            ringing = STATE.get("ringing")
+            outcall = STATE.get("outcall")
+            active = bool(outcall and outcall.get("state") in SipAccount.ACTIVE_STATES)
+            if ringing:
+                estado = "sonando"
+            elif active:
+                estado = "en llamada"
+            elif registered:
+                estado = "registrado"
+            else:
+                estado = "sin registrar"
+            hist = STATE.get("history") or []
+            llam = (ringing.get("caller") if ringing
+                    else (hist[0]["name"] if hist else "—"))
+            ap = next((e for e in hist if e.get("dir") == "apertura"), None)
+            apertura = f'{ap["result"]} ({ap["time"][-8:]})' if ap else "—"
+            return {"timbre": bool(ringing), "conectado": registered,
+                    "estado": estado, "llamante": llam or "—", "apertura": apertura}
+
+        async def _h_answer():
+            acc = next((a for a in ACCOUNTS.values() if a.inc), None)
+            return await acc.answer_incoming() if acc else (False, "no hay entrante")
+
+        async def _h_reject():
+            acc = next((a for a in ACCOUNTS.values() if a.inc), None)
+            return await acc.reject_incoming() if acc else (False, "no hay entrante")
+
+        async def _h_hangup():
+            acc = _active_account()
+            return await acc.hangup() if acc else (False, "sin cuenta")
+
+        async def _h_open(relay):
+            acc = next((a for a in ACCOUNTS.values() if a.inc), None)
+            if acc and acc.inc and acc.inc.get("license"):
+                lic = acc.inc["license"]
+            else:
+                c = next((x for x in STATE.get("contacts", [])
+                          if fermax_cloud.is_placa(x)), None)
+                if not c:
+                    return False, "no hay placa"
+                lic, acc = c.get("license"), _account_for(c)
+            if not acc:
+                return False, "sin cuenta"
+            sec = str(relay).upper() in ("SEC", "SECONDARY", "2")
+            ok, msg = await acc.send_open(lic, "unlock_sec" if sec else "unlock_main")
+            add_history("apertura", str(lic), "placa",
+                        ("abierta" if ok else "fallo") + (" (2ª puerta)" if sec else ""))
+            return ok, msg
+
+        handlers = {
+            "answer": _h_answer, "reject": _h_reject, "hangup": _h_hangup,
+            "open_main": lambda: _h_open("MAIN"), "open_sec": lambda: _h_open("SEC"),
+        }
+        global MQTT
+        MQTT = mqtt_bridge.MqttBridge(asyncio.get_event_loop(), log, handlers, _mqtt_states)
+        if MQTT.start():
+            async def _mqtt_loop():
+                while True:
+                    try:
+                        MQTT.publish_state()
+                    except Exception as e:
+                        log("warn", f"MQTT publish: {e}")
+                    await asyncio.sleep(1)
+            asyncio.ensure_future(_mqtt_loop())
 
 
 def _norm(s):

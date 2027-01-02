@@ -104,6 +104,25 @@ Abre el add-on (icono **Fermax MEET** en el menú lateral). Verás:
   finalizada) y **aperturas de puerta**, con la hora.
 - **Log** en vivo.
 
+## MQTT (entidades automáticas)
+
+Con la opción **`mqtt_discovery`** activada (por defecto) y si tienes el broker
+**Mosquitto** + la integración **MQTT** en Home Assistant, el add-on crea solo
+(sin configurar nada) un dispositivo **"Fermax MEET"** con:
+
+- **Timbre** (`binary_sensor`): ON mientras suena una llamada entrante. Es el
+  mejor disparador para encender un panel/NSPanel, luces o un aviso por voz.
+- **Conectado** (`binary_sensor`): ON si hay una cuenta SIP registrada.
+- **Estado**, **Último llamante**, **Última apertura** (`sensor`).
+- **Atender**, **Rechazar**, **Colgar**, **Abrir principal**, **Abrir cancela**
+  (`button`): usables desde cualquier dashboard, automatización o panel (p. ej.
+  el NSPanel original, que va por MQTT).
+
+Los botones **Abrir** actúan sobre la placa de la llamada entrante si la hay; si
+no, sobre la primera placa de tus contactos. Usa el **servicio MQTT del
+Supervisor** (no hay que poner broker a mano). Si no tienes MQTT, la opción no
+hace nada y el add-on funciona igual que antes.
+
 ## Evento en Home Assistant
 
 En cada llamada entrante se dispara el evento **`fermax_meet_call`**:

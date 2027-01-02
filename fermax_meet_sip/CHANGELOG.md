@@ -1,5 +1,14 @@
 # Cambios
 
+## 0.11.0 — Integración MQTT (descubrimiento automático)
+- Nueva opción **`mqtt_discovery`** (activada por defecto): si tienes el broker **Mosquitto** y la integración **MQTT** en Home Assistant, el add-on crea **solo** (MQTT Discovery) un dispositivo **"Fermax MEET"** con:
+  - **binary_sensor `Timbre`** — ON mientras suena una llamada entrante (disparador ideal para encender un panel/NSPanel, luces o TTS, más robusto que el evento `fermax_meet_call`).
+  - **binary_sensor `Conectado`** — ON si hay alguna cuenta SIP **REGISTRADA**.
+  - **sensor `Estado`** — sonando / en llamada / registrado / sin registrar.
+  - **sensor `Último llamante`** y **sensor `Última apertura`**.
+  - **botones** `Atender`, `Rechazar`, `Colgar`, `Abrir principal`, `Abrir cancela` — usables desde cualquier dashboard, automatización o panel (p. ej. el NSPanel original por MQTT).
+- Usa el **servicio MQTT del Supervisor** (no hay que configurar broker a mano). Disponibilidad por LWT (online/offline). Si no hay broker/integración MQTT, el add-on sigue igual que antes (la opción simplemente no hace nada).
+
 ## 0.10.5 — El corte de llamada propio ya no se registra como "rechazada"
 - Cuando **cuelgas tú** (CANCEL/BYE), la placa responde `487 Request Terminated`. Antes el add-on lo registraba como `[WARN] llamada rechazada`, que inducía a error. Ahora, si el corte fue **local**, se registra como `[INFO] llamada colgada (local)`. Un rechazo real de la placa (p. ej. `486`/`603`) sigue saliendo como `[WARN] llamada rechazada`.
 
