@@ -1158,6 +1158,20 @@ PANEL = """<!doctype html><html lang=es><head><meta charset=utf-8>
  .act:hover{background:#475569}.act:disabled{opacity:.5;cursor:default}
  .act.door{background:#1d4ed8}.act.door:hover{background:#2563eb}
  .act.hang{background:#7f1d1d}.act.hang:hover{background:#991b1b}
+ /* lista de contactos estilo tarjeta (icono + nombre + CALL) */
+ .crow{display:flex;align-items:center;gap:14px;padding:10px 2px;border-bottom:1px solid #1f2a3a}
+ .crow:last-child{border-bottom:0}
+ .cico{flex:0 0 auto;width:34px;height:34px;border-radius:9px;display:flex;align-items:center;justify-content:center;font-size:18px;background:#1f2a3a}
+ .cico.placa{background:#3b2f0b;color:#fbbf24}
+ .cico.conc{background:#0b2f3b;color:#67e8f9}
+ .cico.user{background:#0b1e3b;color:#93c5fd}
+ .cico.num{background:#3b1f0b;color:#fdba74}
+ .cinfo{flex:1;min-width:0}
+ .cinfo b{display:block;font-size:15px;color:#e2e8f0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ .cinfo small{font-size:12px}
+ .callbtn{flex:0 0 auto;background:transparent;border:0;color:#38bdf8;font-size:14px;font-weight:800;letter-spacing:.5px;cursor:pointer;padding:8px 10px;border-radius:8px}
+ .callbtn:hover{background:#13233b;color:#7dd3fc}
+ .callbtn:active{transform:scale(.96)}
  #ring{display:none;position:fixed;inset:0;background:rgba(2,6,23,.92);z-index:50;
    align-items:center;justify-content:center}
  #ring.on{display:flex}
@@ -1171,9 +1185,18 @@ PANEL = """<!doctype html><html lang=es><head><meta charset=utf-8>
  .rbtn{border:0;border-radius:40px;padding:12px 22px;font-size:15px;font-weight:700;cursor:pointer;color:#fff}
  .rbtn.ans{background:#16a34a}.rbtn.ans:hover{background:#22c55e}
  .rbtn.rej{background:#dc2626}.rbtn.rej:hover{background:#ef4444}
- #callui{display:none;position:fixed;inset:0;background:rgba(2,6,23,.92);z-index:49;
-   align-items:center;justify-content:center}
+ #callui{display:none;position:fixed;inset:0;background:#0b1220;z-index:49;flex-direction:column}
  #callui.on{display:flex}
+ .callhdr{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;color:#e2e8f0;font-size:18px;font-weight:700}
+ .ctimer{color:#94a3b8;font-size:15px;font-weight:600;font-variant-numeric:tabular-nums}
+ #callui #cam{flex:1;min-height:0;width:100%;max-width:100%;aspect-ratio:auto;object-fit:contain;background:#000;border-radius:0;margin:0}
+ #callui .cstate{text-align:center;padding:6px 14px}
+ #callui .hint{text-align:center;padding:0 14px 8px}
+ .callbar{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;padding:14px;background:#0b1220;border-top:1px solid #1f2a3a}
+ .callbar .rbtn{min-width:104px;display:inline-flex;align-items:center;justify-content:center;gap:6px}
+ .rbtn.talk{background:#0ea5e9}.rbtn.talk:hover{background:#38bdf8}
+ .rbtn.talk.on{background:#dc2626}
+ .rbtn.door2{background:#1d4ed8}.rbtn.door2:hover{background:#2563eb}
  .keys{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:16px 0}
  .key{background:#334155;color:#e2e8f0;border:0;border-radius:10px;padding:14px 0;font-size:18px;font-weight:700;cursor:pointer}
  .key:hover{background:#475569}
@@ -1195,18 +1218,18 @@ PANEL = """<!doctype html><html lang=es><head><meta charset=utf-8>
  .konline.off .dot{background:#ef4444}
 </style>
 <script src="vendor/hls.min.js"></script></head><body>
-<div id=callui><div class="rbox call">
- <h2 id=ctitle>Llamada</h2>
- <div class=cstate id=cstate></div>
+<div id=callui>
+ <div class=callhdr><span id=ctitle>Llamada</span><span id=ctimer class=ctimer></span></div>
  <video id=cam autoplay playsinline muted></video>
- <div class=rbtns>
+ <div class=cstate id=cstate></div>
+ <div class=callbar>
   <button class="rbtn ans" id=unmute onclick="unmuteCam()">🔇 Oír</button>
-  <button class="rbtn" style=background:#0ea5e9 id=talkbtn onclick="toggleTalk()">🎙️ Hablar</button>
-  <button class="rbtn" style=background:#1d4ed8 id=opencall onclick="openDoorActive('MAIN')">Abrir puerta</button>
-  <button class="rbtn rej" onclick="hangcall()">Colgar</button>
+  <button class="rbtn talk" id=talkbtn onclick="toggleTalk()">🎙️ Hablar</button>
+  <button class="rbtn door2" id=opencall onclick="openDoorActive('MAIN')">🚪 Abrir</button>
+  <button class="rbtn rej" onclick="hangcall()">📞 Colgar</button>
  </div>
  <div class=hint id=callhint>¿Dos puertas? <a href="#" style=color:#93c5fd onclick="openDoorActive('SECONDARY');return false">Abrir secundaria</a></div>
-</div></div>
+</div>
 <div id=ring><div class=rbox>
  <div class=ic>📞</div>
  <h2 id=rtitle>Llamada entrante</h2>
@@ -1253,11 +1276,15 @@ async function loadContacts(){
  var box=document.getElementById('conts');
  if(!CONTS.length){box.innerHTML='<small>sin contactos (activa el modo nube con tu email y contraseña)</small>';return}
  box.innerHTML=CONTS.map(function(c,i){
-  var b='<button class=act data-i='+i+' data-a=call>Llamar</button>';
-  if(c.placa){b+='<button class="act door" data-i='+i+' data-a=open>Abrir puerta</button>';}
-  var traw=String(c.type||'usuario');var tmap={CONCIERGE:'conserje',HOME:'usuario',GUARD:'conserje'};
-  var tag=c.placa?'placa':(tmap[traw.toUpperCase()]||esc(traw.toLowerCase()));
-  return '<div class=acc><div><b>'+esc(c.name)+'</b><br><small>'+esc(c.license||'')+' · '+tag+'</small></div><div class=actions>'+b+'</div></div>';
+  var traw=String(c.type||'usuario');var tU=traw.toUpperCase();
+  var ico='📞',cls='user';
+  if(c.placa){ico='🔔';cls='placa';}
+  else if(tU=='CONCIERGE'||tU=='GUARD'){ico='🛎️';cls='conc';}
+  var tmap={CONCIERGE:'conserje',HOME:'usuario',GUARD:'conserje'};
+  var tag=c.placa?'placa':(tmap[tU]||esc(traw.toLowerCase()));
+  return '<div class=crow><span class="cico '+cls+'">'+ico+'</span>'+
+   '<div class=cinfo><b>'+esc(c.name)+'</b><small>'+esc(c.license||'')+' · '+tag+'</small></div>'+
+   '<button class=callbtn data-i='+i+' data-a=call>CALL</button></div>';
  }).join('');
  var btns=box.querySelectorAll('[data-a]');
  for(var k=0;k<btns.length;k++){btns[k].onclick=function(){act(this)}}
@@ -1336,15 +1363,17 @@ async function startTalk(){
   if(out.length)TALK.send(new Uint8Array(out).buffer);
  };
  src.connect(talkNode);talkNode.connect(talkCtx.destination);
- talking=true;document.getElementById('talkbtn').textContent='🔴 Hablando';
+ talking=true;var tb=document.getElementById('talkbtn');tb.textContent='🔴 Hablando';tb.classList.add('on');
 }
 function stopTalk(){
- talking=false;var b=document.getElementById('talkbtn');if(b)b.textContent='🎙️ Hablar';
+ talking=false;var b=document.getElementById('talkbtn');if(b){b.textContent='🎙️ Hablar';b.classList.remove('on');}
  try{talkNode&&talkNode.disconnect()}catch(e){}try{talkCtx&&talkCtx.close()}catch(e){}
  try{talkStream&&talkStream.getTracks().forEach(function(t){t.stop()})}catch(e){}
  try{TALK&&TALK.close()}catch(e){}TALK=talkCtx=talkNode=talkStream=null;
 }
 function toggleTalk(){if(talking)stopTalk();else startTalk();}
+var callT0=0,callTI=null;
+function updTimer(){var s=Math.floor((Date.now()-callT0)/1000);var m=Math.floor(s/60),ss=s%60;var ct=document.getElementById('ctimer');if(ct)ct.textContent=(m<10?'0':'')+m+':'+(ss<10?'0':'')+ss;}
 function showCall(oc){
  var box=document.getElementById('callui');
  var active=oc&&['calling','sonando','progreso','media','en curso'].indexOf(oc.state)>=0;
@@ -1356,8 +1385,10 @@ function showCall(oc){
   var op=document.getElementById('opencall'),ch=document.getElementById('callhint');
   op.style.display=oc.is_placa?'':'none';ch.style.display=oc.is_placa?'':'none';
   if(oc.state=='media'||oc.state=='en curso')startCam();
+  if(!box.classList.contains('on')){callT0=Date.now();if(callTI)clearInterval(callTI);callTI=setInterval(updTimer,1000);updTimer();}
   box.classList.add('on');
- }else{if(camUp)stopCam();if(talking)stopTalk();box.classList.remove('on')}
+ }else{if(camUp)stopCam();if(talking)stopTalk();box.classList.remove('on');
+  if(callTI){clearInterval(callTI);callTI=null;}var ct=document.getElementById('ctimer');if(ct)ct.textContent='';}
 }
 
 // ---- aviso de llamada entrante ----

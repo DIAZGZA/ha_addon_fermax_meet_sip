@@ -1,5 +1,10 @@
 # Cambios
 
+## 0.10.3 — Panel con estilo tipo tarjeta (Contactos + pantalla de llamada)
+- **Contactos** rediseñados como lista limpia: **icono + nombre + botón CALL** (placa 🔔, conserje 🛎️, usuario 📞). Pensado para paneles/NSPanel.
+- **Pantalla de llamada** rediseñada: el **vídeo ocupa toda la pantalla**, con cabecera (título + **cronómetro** mm:ss) y una **barra inferior de controles**: Oír, Hablar (se pone en rojo al hablar), **🚪 Abrir** y **📞 Colgar**.
+- El **abrir puerta** se hace desde la pantalla de llamada (como en la app): la lista de contactos queda solo con CALL.
+
 ## 0.10.2 — Modo kiosko del panel (`?kiosk=1`)
 - Nuevo **modo kiosko** para embeber el panel en un dashboard (NSPanel/tablet): abre el panel con **`?kiosk=1`** (p. ej. `https://…/?kiosk=1`) y se oculta todo salvo lo imprescindible.
 - En kiosko se muestra solo: indicador **🟢 En línea / 🔴 Sin conexión**, la tarjeta **Contactos** (con botones **Llamar** y **Abrir puerta**) y, cuando hay llamada, el **overlay de vídeo** con Atender/Oír/Hablar/Abrir/Colgar (igual que siempre, aparece solo).
