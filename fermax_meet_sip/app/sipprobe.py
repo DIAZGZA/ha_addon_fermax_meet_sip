@@ -1183,6 +1183,16 @@ PANEL = """<!doctype html><html lang=es><head><meta charset=utf-8>
  .rbox.call{max-width:440px}
  .probe{display:none}
  .dialv{background:#0b1220;border:1px solid #334155;border-radius:10px;padding:12px;margin-bottom:10px;text-align:center;font-size:24px;letter-spacing:3px;color:#e2e8f0;min-height:30px}
+ /* modo kiosko: ?kiosk=1 -> solo Contactos + indicador En linea (video/atender/abrir salen solos en el overlay) */
+ .konline{display:none}
+ body.kiosk header{display:none}
+ body.kiosk .k-hide{display:none!important}
+ body.kiosk .probe{display:none!important}
+ body.kiosk .wrap{padding-top:10px}
+ body.kiosk .konline{display:flex;align-items:center;gap:8px;justify-content:center;margin:6px auto 2px;padding:8px 16px;max-width:440px;background:#0b1220;border:1px solid #334155;border-radius:999px;color:#e2e8f0;font-size:15px}
+ .konline .dot{width:10px;height:10px;border-radius:50%;background:#64748b;flex:0 0 auto}
+ .konline.on .dot{background:#22c55e}
+ .konline.off .dot{background:#ef4444}
 </style>
 <script src="vendor/hls.min.js"></script></head><body>
 <div id=callui><div class="rbox call">
@@ -1208,9 +1218,10 @@ PANEL = """<!doctype html><html lang=es><head><meta charset=utf-8>
 </div></div>
 <header>🔔 Fermax MEET</header>
 <div class=wrap>
+ <div id=konline class=konline><span class=dot></span><span id=konlinetxt>Conectando…</span></div>
  <div class="card probe"><div class=hd><h3>Cuentas</h3><button class=cpy onclick="cp('accs',this)">Copiar</button></div><div id=accs>…</div></div>
  <div class=card><div class=hd><h3>Contactos</h3><button class=cpy onclick="cp('conts',this)">Copiar</button></div><div id=conts><small>—</small></div></div>
- <div class=card><div class=hd><h3>Llamar por número</h3></div>
+ <div class="card k-hide"><div class=hd><h3>Llamar por número</h3></div>
   <div id=dialv class=dialv>—</div>
   <div class=keys>
    <button class=key onclick="dkey('1')">1</button><button class=key onclick="dkey('2')">2</button><button class=key onclick="dkey('3')">3</button>
@@ -1220,8 +1231,8 @@ PANEL = """<!doctype html><html lang=es><head><meta charset=utf-8>
   </div>
   <div class=hint>Marca el número (licencia) del usuario o placa y pulsa Llamar.</div>
  </div>
- <div class=card><div class=hd><h3>Estado de Fermax MEET</h3><a id=fxlink class=cpy href="https://status-es-meetme.fermax.io/" target=_blank rel=noopener>Ver estado ↗</a></div><div id=fxstatus><small>—</small></div></div>
- <div class=card><div class=hd><h3>Registro de llamadas</h3><button class=cpy onclick="cp('history',this)">Copiar</button></div><div id=history><small>sin actividad todavía</small></div></div>
+ <div class="card k-hide"><div class=hd><h3>Estado de Fermax MEET</h3><a id=fxlink class=cpy href="https://status-es-meetme.fermax.io/" target=_blank rel=noopener>Ver estado ↗</a></div><div id=fxstatus><small>—</small></div></div>
+ <div class="card k-hide"><div class=hd><h3>Registro de llamadas</h3><button class=cpy onclick="cp('history',this)">Copiar</button></div><div id=history><small>sin actividad todavía</small></div></div>
  <div class="card probe"><div class=hd><h3>Llamadas recibidas (detalle)</h3><button class=cpy onclick="cp('calls',this)">Copiar</button></div><div id=calls><small>ninguna todavía</small></div></div>
  <div class="card probe"><div class=hd><h3>Nube (discovery)</h3><button class=cpy onclick="cp('disc',this)">Copiar</button></div><pre id=disc><small>—</small></pre></div>
  <div class="card probe"><div class=hd><h3>Log</h3><button class=cpy onclick="cp('log',this)">Copiar</button></div><pre id=log></pre></div>
@@ -1376,6 +1387,10 @@ async function tick(){
    return `<div class=acc><div><b>${n}</b><br><small>${a.server} · ${a.user||'—'}</small></div>`+
           `<div style=text-align:right><span class="b ${c}">${a.status}</span><br><small>${a.detail||''}</small></div></div>`;
   }).join('')||'<small>sin cuentas configuradas</small>';
+  // indicador "En linea" (modo kiosko): verde si alguna cuenta esta REGISTRADA
+  var konline=Object.values(d.accounts||{}).some(function(a){return a.status=='REGISTRADO'});
+  var kb=document.getElementById('konline');
+  if(kb){kb.className='konline '+(konline?'on':'off');document.getElementById('konlinetxt').textContent=konline?'En línea':'Sin conexión';}
   document.getElementById('calls').innerHTML=(d.calls.length?d.calls.map(c=>
    `<div class=call><b>${esc(c.caller||c.account)}</b> <small>(${c.kind||'—'})</small> · ${c.time}`+
    ` <small>[audio:${c.has_audio?'sí':'no'} vídeo:${c.has_video?'sí':'no'}]</small></div>`).join('')
@@ -1408,6 +1423,7 @@ async function tick(){
   for(var i=0;i<pr.length;i++)pr[i].style.display=d.probe?'block':'none';
  }catch(e){}
 }
+if(/[?&#]kiosk/.test(location.search+location.hash)){document.body.classList.add('kiosk');}
 loadContacts();tick();setInterval(tick,2000);
 </script></body></html>"""
 

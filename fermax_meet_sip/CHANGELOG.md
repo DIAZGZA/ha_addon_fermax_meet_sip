@@ -1,5 +1,10 @@
 # Cambios
 
+## 0.10.2 — Modo kiosko del panel (`?kiosk=1`)
+- Nuevo **modo kiosko** para embeber el panel en un dashboard (NSPanel/tablet): abre el panel con **`?kiosk=1`** (p. ej. `https://…/?kiosk=1`) y se oculta todo salvo lo imprescindible.
+- En kiosko se muestra solo: indicador **🟢 En línea / 🔴 Sin conexión**, la tarjeta **Contactos** (con botones **Llamar** y **Abrir puerta**) y, cuando hay llamada, el **overlay de vídeo** con Atender/Oír/Hablar/Abrir/Colgar (igual que siempre, aparece solo).
+- Se ocultan en kiosko: cabecera, «Llamar por número», «Estado de Fermax MEET», «Registro de llamadas» y las tarjetas de diagnóstico (Cuentas/Nube/Log), incluso con la sonda activada.
+
 ## 0.10.1 — Arreglo visibilidad de la sonda
 - Corrige que las tarjetas de diagnóstico (Cuentas/Nube/Log) no se mostraban aunque `sonda_registro` estuviera activada: se ponía `display=''` y volvía a la regla CSS que las oculta; ahora se fuerza `display:block`.
 
