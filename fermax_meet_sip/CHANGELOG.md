@@ -1,5 +1,8 @@
 # Cambios
 
+## 0.11.4 — Vídeo: oferta SDP en sendrecv (arregla "rx vídeo=0")
+- El vídeo se ofrece ahora como **`a=sendrecv`** (antes `recvonly`). Con `recvonly`, el relay de Fermax (Asterisk) enviaba el vídeo a la IP anunciada (la privada del contenedor) y se perdía (`media: rx vídeo=0`, aunque el audio sí llegaba). Con `sendrecv` + el keepalive de vídeo, Asterisk hace **symmetric RTP** también con el vídeo (aprende la IP pública real) y lo envía al add-on. Aplica a llamadas entrantes y salientes.
+
 ## 0.11.3 — Botón "Borrar log" + diagnóstico de media (vídeo)
 - **Botón "Borrar log"** en la tarjeta Log del panel (vacía el registro al instante).
 - Diagnóstico de media: el motor registra cada ~5 s cuántos paquetes RTP llegan de la placa (`media: rx audio=… vídeo=…`), para distinguir si el vídeo no llega (NAT/latching) o sí llega pero no se reproduce.

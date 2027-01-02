@@ -635,7 +635,9 @@ class SipAccount:
             f"m=video {vport} RTP/AVP 102",
             "a=rtpmap:102 H264/90000",
             "a=fmtp:102 profile-level-id=42801F;packetization-mode=1",
-            "a=recvonly", "",
+            # sendrecv (no recvonly): así Asterisk hace symmetric RTP también con
+            # el vídeo (aprende nuestra IP real del keepalive) y nos lo envía.
+            "a=sendrecv", "",
         ])
 
     def _build_invite(self, auth=None):
@@ -766,7 +768,9 @@ class SipAccount:
             f"m=video {vport} RTP/AVP 102",
             "a=rtpmap:102 H264/90000",
             "a=fmtp:102 profile-level-id=42801F;packetization-mode=1",
-            "a=recvonly", "",
+            # sendrecv (no recvonly): así Asterisk hace symmetric RTP también con
+            # el vídeo (aprende nuestra IP real del keepalive) y nos lo envía.
+            "a=sendrecv", "",
         ])
 
     def _inc_build(self, code, reason, body=None):
