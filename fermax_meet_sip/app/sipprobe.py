@@ -162,7 +162,7 @@ def get_all(headers, name):
 # ---------------------------------------------------------------------------
 # Estado compartido para el panel
 # ---------------------------------------------------------------------------
-VERSION = "0.11.7"  # mantener en sincronía con config.yaml
+VERSION = "0.11.8"  # mantener en sincronía con config.yaml
 
 STATE = {
     "started": now_iso(),

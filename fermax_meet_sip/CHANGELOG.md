@@ -1,5 +1,8 @@
 # Cambios
 
+## 0.11.8 — Vídeo: STUN para que el relay lo envíe (causa raíz encontrada)
+- Capturando la app **MeetMe** real se vio que el relay de Fermax **solo empieza a enviar el vídeo** cuando recibe un **STUN Binding Request** desde el puerto de vídeo del cliente (un STUN "pelado" de 20 bytes, sin credenciales ICE). El audio ya nos llegaba porque enviamos RTP de audio (symmetric RTP), pero el vídeo, al ser de solo recepción, no tenía RTP nuestro que "latchara" el NAT → el relay no sabía a dónde mandarlo. Ahora el add-on envía ese **STUN** desde su socket de vídeo al puerto de vídeo del relay (seguido al principio y luego cada ~0,5 s), igual que hace el iPhone, para abrir el NAT y que el relay envíe el vídeo.
+
 ## 0.11.7 — Panel: versión del add-on en la cabecera
 - La cabecera del panel muestra ahora la **versión** del add-on (p. ej. `v0.11.7`), para saber de un vistazo qué versión está corriendo.
 

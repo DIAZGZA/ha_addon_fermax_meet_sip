@@ -164,21 +164,24 @@ class MediaSession:
                 else:
                     payload = silence
                 hdr = struct.pack("!BBHII", 0x80, self.apt, self._seq, self._ts, self._ssrc)
-                # keepalive de vídeo cada 100 ms CON payload (no solo cabecera):
-                # Asterisk descarta los RTP sin payload y no aprende nuestra IP de
-                # vídeo (symmetric RTP), por eso no nos enviaba el vídeo. Con un
-                # payload mínimo válido sí latcha y refresca el NAT del vídeo.
-                vka = self.relay_ip and self.vport and (n % 5 == 0)
+                # VÍDEO: el relay de Fermax solo empieza a mandar el vídeo cuando
+                # recibe un STUN Binding Request desde el puerto de vídeo del
+                # cliente. Lo confirmamos capturando la app MeetMe real: manda un
+                # STUN "pelado" de 20 bytes (type=0x0001, len=0, sin atributos)
+                # desde su puerto de vídeo al puerto de vídeo del relay y acto
+                # seguido llega el vídeo. El audio ya latcha con RTP (lo enviamos);
+                # el vídeo, al ser recvonly, no tiene RTP nuestro, así que lo
+                # abrimos con STUN igual que hace el iPhone. Seguido al principio
+                # (abrir antes) y luego cada ~0,5s (mantener el NAT / consent).
+                vstun = self.relay_ip and self.vport and (
+                    (n < 150 and n % 5 == 0) or (n % 25 == 0))
                 try:
                     if self.relay_ip and self.aport:
                         self.aud.sendto(hdr + payload, (self.relay_ip, self.aport))
-                    if vka:
-                        self._vseq = (self._vseq + 1) & 0xFFFF
-                        self._vts = (self._vts + 9000) & 0xFFFFFFFF
-                        vh = struct.pack("!BBHII", 0x80, self.vpt,
-                                         self._vseq, self._vts, self._ssrc + 1)
-                        self.vid.sendto(vh + b"\x00\x00\x00\x00",
-                                        (self.relay_ip, self.vport))
+                    if vstun:
+                        stun = (struct.pack("!HHI", 0x0001, 0, 0x2112A442)
+                                + os.urandom(12))
+                        self.vid.sendto(stun, (self.relay_ip, self.vport))
                 except Exception:
                     pass
                 if n % 250 == 0:   # cada ~5s: cuántos paquetes RTP llegan de la placa
