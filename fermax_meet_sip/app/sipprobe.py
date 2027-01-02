@@ -651,10 +651,14 @@ class SipAccount:
             headers.append(auth)
         return build_request("INVITE", o["ruri"], headers, o["invite_sdp"])
 
+    def _route_headers(self):
+        return [("Route", r) for r in (self.out.get("route_set") or [])]
+
     def _build_ack(self):
         o = self.out
         headers = [
             ("Via", self.via("z9hG4bK" + rand_token(12))), ("Max-Forwards", "70"),
+        ] + self._route_headers() + [
             ("From", f"<{self.aor}>;tag={o['from_tag']}"),
             ("To", o["to"] or f"<{o['ruri']}>"), ("Call-ID", o["call_id"]),
             ("CSeq", f"{o['cseq']} ACK"), ("User-Agent", UA),
@@ -895,6 +899,7 @@ class SipAccount:
             self.cseq += 1
             headers = [
                 ("Via", self.via("z9hG4bK" + rand_token(12))), ("Max-Forwards", "70"),
+            ] + self._route_headers() + [
                 ("From", f"<{self.aor}>;tag={o['from_tag']}"),
                 ("To", o["to"] or f"<{o['ruri']}>"), ("Call-ID", o["call_id"]),
                 ("CSeq", f"{self.cseq} BYE"), ("User-Agent", UA),
@@ -990,6 +995,13 @@ class SipAccount:
         to = get_header(headers, "To") or ""
         if ";tag=" in to:
             o["to"] = to
+        if not o.get("route_set"):
+            rr = []
+            for h in get_all(headers, "Record-Route"):
+                rr.extend(x.strip() for x in h.split(",") if x.strip())
+            if rr:
+                o["route_set"] = list(reversed(rr))
+                log("debug", f"[{self.name}] route-set capturado ({len(rr)} saltos)")
         if body and "m=" in body:
             first = not o.get("answer_sdp")
             o["answer_sdp"] = body[:2000]
@@ -1012,15 +1024,17 @@ class SipAccount:
             if p >= 0:
                 end = ct.find(">", p)
                 o["remote_target"] = ct[p:end] if end > 0 else ct[p:].strip()
-            await self._send(self._build_ack())
+            await self._send(self._build_ack())   # (re)ACK en cada 200 OK recibido
             o["state"] = "en curso"
-            if not o.get("incoming"):
-                o["answered"] = True
-                set_history(o.get("hist"), "contestada")
-            log("info", f"[{self.name}] llamada CONTESTADA por {o['target']}")
-            self._log_answer_sdp()
-            await self._start_media()
-            self._update_outcall()
+            if not o.get("acked"):
+                o["acked"] = True
+                if not o.get("incoming"):
+                    o["answered"] = True
+                    set_history(o.get("hist"), "contestada")
+                log("info", f"[{self.name}] llamada CONTESTADA por {o['target']}")
+                self._log_answer_sdp()
+                await self._start_media()
+                self._update_outcall()
             return
         if o.get("state") == "finalizado":
             # 487 Request Terminated (u otro 4xx) que llega DESPUÉS de que
