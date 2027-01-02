@@ -162,6 +162,8 @@ def get_all(headers, name):
 # ---------------------------------------------------------------------------
 # Estado compartido para el panel
 # ---------------------------------------------------------------------------
+VERSION = "0.11.7"  # mantener en sincronía con config.yaml
+
 STATE = {
     "started": now_iso(),
     "accounts": {},   # name -> dict(status, detail, contact, last_register, expires)
@@ -1165,6 +1167,7 @@ PANEL = """<!doctype html><html lang=es><head><meta charset=utf-8>
 <style>
  body{font-family:system-ui,sans-serif;margin:0;background:#0f172a;color:#e2e8f0}
  header{padding:14px 18px;background:#020617;font-size:18px;font-weight:600}
+ header .ver{font-size:12px;font-weight:500;color:#64748b;margin-left:6px}
  .wrap{padding:16px;max-width:900px;margin:0 auto}
  .card{background:#1e293b;border-radius:12px;padding:14px 16px;margin-bottom:14px}
  .acc{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid #334155}
@@ -1271,7 +1274,7 @@ PANEL = """<!doctype html><html lang=es><head><meta charset=utf-8>
   <button class="rbtn rej" onclick="rechazar()">Rechazar</button>
  </div>
 </div></div>
-<header>🔔 Fermax MEET</header>
+<header>🔔 Fermax MEET <small class=ver>v{{VERSION}}</small></header>
 <div class=wrap>
  <div id=konline class=konline><span class=dot></span><span id=konlinetxt>Conectando…</span></div>
  <div class="card probe"><div class=hd><h3>Cuentas</h3><button class=cpy onclick="cp('accs',this)">Copiar</button></div><div id=accs>…</div></div>
@@ -1522,7 +1525,8 @@ async def start_panel():
     app = web.Application()
 
     async def index(_):
-        return web.Response(text=PANEL, content_type="text/html")
+        return web.Response(text=PANEL.replace("{{VERSION}}", VERSION),
+                            content_type="text/html")
 
     async def status(_):
         m = None

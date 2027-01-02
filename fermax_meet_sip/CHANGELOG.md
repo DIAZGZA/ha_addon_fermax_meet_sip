@@ -1,5 +1,8 @@
 # Cambios
 
+## 0.11.7 — Panel: versión del add-on en la cabecera
+- La cabecera del panel muestra ahora la **versión** del add-on (p. ej. `v0.11.7`), para saber de un vistazo qué versión está corriendo.
+
 ## 0.11.6 — Panel: apartados separados de Audio y Vídeo (RTP recibido)
 - Dos tarjetas nuevas en el panel, **"Audio (RTP recibido)"** y **"Vídeo (RTP recibido)"**, que muestran en vivo cuántos paquetes RTP llegan de la placa en cada flujo y su estado (recibiendo / esperando / SIN vídeo / sin llamada). Facilitan ver de un vistazo si el vídeo está llegando.
 
