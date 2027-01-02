@@ -22,6 +22,7 @@ para cada acción), y programa las corrutinas en el loop con
 import asyncio
 import json
 import os
+import time
 import urllib.request
 
 try:
@@ -66,6 +67,15 @@ class MqttBridge:
         self.state_fn = state_fn
         self.cli = None
         self._last = {}                        # topic -> último valor publicado
+        self.connected = False
+        self.events = []                       # actividad MQTT (más reciente primero)
+
+    def _ev(self, msg):
+        self.events.insert(0, f"{time.strftime('%H:%M:%S')} {msg}")
+        del self.events[50:]
+
+    def status(self):
+        return {"connected": self.connected, "events": list(self.events)}
 
     # ---- arranque -----------------------------------------------------------
     def start(self):
@@ -95,6 +105,7 @@ class MqttBridge:
                 cli.tls_set()
             cli.will_set(AVAIL_T, "offline", retain=True)
             cli.on_connect = self._on_connect
+            cli.on_disconnect = self._on_disconnect
             cli.on_message = self._on_message
             cli.connect_async(host, port, keepalive=60)
             cli.loop_start()
@@ -117,21 +128,29 @@ class MqttBridge:
     # ---- callbacks de paho (corren en el hilo de red de paho) ---------------
     def _on_connect(self, cli, userdata, flags, rc):
         try:
+            self.connected = True
             cli.publish(AVAIL_T, "online", retain=True)
             self._publish_discovery(cli)
             for c in ("answer", "reject", "hangup", "open_main", "open_sec"):
                 cli.subscribe(f"{BASE}/cmd/{c}")
             self._last = {}                    # fuerza republicar estados
             self.publish_state()
+            self._ev("conectado; entidades publicadas")
             self.log("info", "MQTT: conectado; entidades publicadas")
         except Exception as e:
             self.log("warn", f"MQTT on_connect: {e}")
+
+    def _on_disconnect(self, cli, userdata, rc):
+        self.connected = False
+        self._ev(f"desconectado (rc={rc})")
+        self.log("warn", f"MQTT: desconectado (rc={rc})")
 
     def _on_message(self, cli, userdata, msg):
         name = msg.topic.rsplit("/", 1)[-1]
         fn = self.handlers.get(name)
         if not fn:
             return
+        self._ev(f"comando recibido: {name}")
         self.log("info", f"MQTT: comando '{name}'")
         try:
             asyncio.run_coroutine_threadsafe(self._run(name, fn), self.loop)
@@ -142,8 +161,11 @@ class MqttBridge:
         try:
             res = await fn()
             ok = res[0] if isinstance(res, (tuple, list)) else res
+            msg = res[1] if isinstance(res, (tuple, list)) and len(res) > 1 else ""
+            self._ev(f"{name} -> {'ok' if ok else 'fallo'}" + (f" ({msg})" if msg else ""))
             self.log("info", f"MQTT: '{name}' -> {'ok' if ok else 'fallo'}")
         except Exception as e:
+            self._ev(f"{name} -> error: {e}")
             self.log("warn", f"MQTT acción {name}: {e}")
         # refleja el nuevo estado cuanto antes
         try:

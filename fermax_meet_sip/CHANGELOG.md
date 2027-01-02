@@ -1,5 +1,8 @@
 # Cambios
 
+## 0.11.1 — Actividad MQTT en el panel (solo sonda)
+- El `mqtt_bridge` registra ahora su actividad (conexión/desconexión, comandos recibidos de los botones y su resultado) y se muestra una tarjeta **"Actividad MQTT"** en el panel — visible **solo** cuando está activa la **sonda de registro** (variante privada). Útil para verificar que los botones del NSPanel (vía MQTT) llegan al add-on.
+
 ## 0.11.0 — Integración MQTT (descubrimiento automático)
 - Nueva opción **`mqtt_discovery`** (activada por defecto): si tienes el broker **Mosquitto** y la integración **MQTT** en Home Assistant, el add-on crea **solo** (MQTT Discovery) un dispositivo **"Fermax MEET"** con:
   - **binary_sensor `Timbre`** — ON mientras suena una llamada entrante (disparador ideal para encender un panel/NSPanel, luces o TTS, más robusto que el evento `fermax_meet_call`).

@@ -175,6 +175,7 @@ STATE = {
     "probe": False,     # muestra la sonda de registro (diagnóstico) en el panel
     "history": [],      # registro de llamadas (entrantes/salientes/aperturas)
     "fermax_status": {},  # estado de los servidores de Fermax MEET
+    "mqtt": {"enabled": False},  # actividad MQTT (solo panel sonda)
 }
 
 
@@ -1269,6 +1270,7 @@ PANEL = """<!doctype html><html lang=es><head><meta charset=utf-8>
  </div>
  <div class="card k-hide"><div class=hd><h3>Estado de Fermax MEET</h3><a id=fxlink class=cpy href="https://status-es-meetme.fermax.io/" target=_blank rel=noopener>Ver estado ↗</a></div><div id=fxstatus><small>—</small></div></div>
  <div class="card k-hide"><div class=hd><h3>Registro de llamadas</h3><button class=cpy onclick="cp('history',this)">Copiar</button></div><div id=history><small>sin actividad todavía</small></div></div>
+ <div class="card k-hide probe"><div class=hd><h3>Actividad MQTT</h3><span id=mqttconn class=b>—</span></div><div id=mqttlog><small>—</small></div></div>
  <div class="card probe"><div class=hd><h3>Llamadas recibidas (detalle)</h3><button class=cpy onclick="cp('calls',this)">Copiar</button></div><div id=calls><small>ninguna todavía</small></div></div>
  <div class="card probe"><div class=hd><h3>Nube (discovery)</h3><button class=cpy onclick="cp('disc',this)">Copiar</button></div><pre id=disc><small>—</small></pre></div>
  <div class="card probe"><div class=hd><h3>Log</h3><button class=cpy onclick="cp('log',this)">Copiar</button></div><pre id=log></pre></div>
@@ -1458,6 +1460,13 @@ async function tick(){
     });
    });
    document.getElementById('fxstatus').innerHTML=fh;
+  }
+  // actividad MQTT (solo panel sonda)
+  var mq=d.mqtt||{};var mc=document.getElementById('mqttconn');
+  if(mc){
+   if(mq.enabled){mc.className='b '+(mq.connected?'ok':'bad');mc.textContent=mq.connected?'conectado':'desconectado';}
+   else{mc.className='b mid';mc.textContent='MQTT no activo';}
+   document.getElementById('mqttlog').innerHTML=(mq.events&&mq.events.length?mq.events.map(function(l){return '<div class=call><small>'+esc(l)+'</small></div>';}).join(''):'<small>sin eventos</small>');
   }
   showRing(d.ringing);
   showCall(d.outcall);
@@ -1807,6 +1816,7 @@ async def start_panel():
                 while True:
                     try:
                         MQTT.publish_state()
+                        STATE["mqtt"] = dict(enabled=True, **MQTT.status())
                     except Exception as e:
                         log("warn", f"MQTT publish: {e}")
                     await asyncio.sleep(1)
