@@ -1289,6 +1289,8 @@ PANEL = """<!doctype html><html lang=es><head><meta charset=utf-8>
  <div class="card k-hide"><div class=hd><h3>Estado de Fermax MEET</h3><a id=fxlink class=cpy href="https://status-es-meetme.fermax.io/" target=_blank rel=noopener>Ver estado ↗</a></div><div id=fxstatus><small>—</small></div></div>
  <div class="card k-hide"><div class=hd><h3>Registro de llamadas</h3><button class=cpy onclick="cp('history',this)">Copiar</button></div><div id=history><small>sin actividad todavía</small></div></div>
  <div class="card k-hide probe"><div class=hd><h3>Actividad MQTT</h3><span id=mqttconn class=b>—</span></div><div id=mqttlog><small>—</small></div></div>
+ <div class="card k-hide probe"><div class=hd><h3>Audio (RTP recibido)</h3><span id=rxaudiob class=b>—</span></div><div id=rxaudio><small>—</small></div></div>
+ <div class="card k-hide probe"><div class=hd><h3>Vídeo (RTP recibido)</h3><span id=rxvideob class=b>—</span></div><div id=rxvideo><small>—</small></div></div>
  <div class="card probe"><div class=hd><h3>Llamadas recibidas (detalle)</h3><button class=cpy onclick="cp('calls',this)">Copiar</button></div><div id=calls><small>ninguna todavía</small></div></div>
  <div class="card probe"><div class=hd><h3>Nube (discovery)</h3><button class=cpy onclick="cp('disc',this)">Copiar</button></div><pre id=disc><small>—</small></pre></div>
  <div class="card probe"><div class=hd><h3>Log</h3><button class=cpy onclick="cp('log',this)">Copiar</button> <button class=cpy onclick="clearlog(this)">Borrar</button></div><pre id=log></pre></div>
@@ -1487,6 +1489,19 @@ async function tick(){
    else{mc.className='b mid';mc.textContent='MQTT no activo';}
    document.getElementById('mqttlog').innerHTML=(mq.events&&mq.events.length?mq.events.map(function(l){return '<div class=call><small>'+esc(l)+'</small></div>';}).join(''):'<small>sin eventos</small>');
   }
+  // media: paquetes RTP recibidos de la placa (audio / vídeo) por separado
+  var md=d.media||{};
+  var rab=document.getElementById('rxaudiob'),rvb=document.getElementById('rxvideob');
+  if(rab){
+   if(md.on){rab.className='b '+(md.audio>0?'ok':'mid');rab.textContent=(md.audio>0?'recibiendo':'esperando');
+    document.getElementById('rxaudio').innerHTML='<b>'+md.audio+'</b> paquetes RTP';}
+   else{rab.className='b mid';rab.textContent='sin llamada';document.getElementById('rxaudio').innerHTML='<small>—</small>';}
+  }
+  if(rvb){
+   if(md.on){rvb.className='b '+(md.video>0?'ok':'bad');rvb.textContent=(md.video>0?'recibiendo':'SIN vídeo');
+    document.getElementById('rxvideo').innerHTML='<b>'+md.video+'</b> paquetes RTP';}
+   else{rvb.className='b mid';rvb.textContent='sin llamada';document.getElementById('rxvideo').innerHTML='<small>—</small>';}
+  }
   showRing(d.ringing);
   showCall(d.outcall);
   document.getElementById('disc').textContent=d.discovery&&Object.keys(d.discovery).length?JSON.stringify(d.discovery,null,1):'—';
@@ -1510,6 +1525,13 @@ async def start_panel():
         return web.Response(text=PANEL, content_type="text/html")
 
     async def status(_):
+        m = None
+        for a in ACCOUNTS.values():
+            if getattr(a, "media", None) and getattr(a.media, "running", False):
+                m = a.media
+                break
+        STATE["media"] = (m.stats() if m
+                          else {"on": False, "audio": 0, "video": 0})
         return web.json_response(STATE)
 
     async def clearlog_route(_):

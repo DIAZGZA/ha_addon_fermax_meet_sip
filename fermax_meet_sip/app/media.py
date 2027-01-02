@@ -58,6 +58,10 @@ class MediaSession:
         self._talk = bytearray()   # audio nuestro (µ-law 8k) pendiente de enviar
         self.talking = False
 
+    def stats(self):
+        return {"on": bool(self.running),
+                "audio": self._rx_a, "video": self._rx_v}
+
     def _sdp(self):
         return (
             "v=0\r\n"

@@ -1,5 +1,8 @@
 # Cambios
 
+## 0.11.6 — Panel: apartados separados de Audio y Vídeo (RTP recibido)
+- Dos tarjetas nuevas en el panel, **"Audio (RTP recibido)"** y **"Vídeo (RTP recibido)"**, que muestran en vivo cuántos paquetes RTP llegan de la placa en cada flujo y su estado (recibiendo / esperando / SIN vídeo / sin llamada). Facilitan ver de un vistazo si el vídeo está llegando.
+
 ## 0.11.5 — Vídeo: keepalive con payload (fuerza el latching en Asterisk)
 - El keepalive de vídeo llevaba **solo cabecera RTP** (sin payload); Asterisk descartaba esos paquetes y **no aprendía nuestra IP de vídeo** (symmetric RTP), por eso seguía `rx vídeo=0` aunque el audio sí llegaba. Ahora el keepalive de vídeo lleva **payload mínimo** y va a ritmo constante (cada 100 ms), para que Asterisk latche el vídeo y nos lo envíe.
 
