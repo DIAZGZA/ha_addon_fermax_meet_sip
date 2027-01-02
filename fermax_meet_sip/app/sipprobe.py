@@ -162,7 +162,7 @@ def get_all(headers, name):
 # ---------------------------------------------------------------------------
 # Estado compartido para el panel
 # ---------------------------------------------------------------------------
-VERSION = "0.11.8"  # mantener en sincronía con config.yaml
+VERSION = "0.11.9"  # mantener en sincronía con config.yaml
 
 STATE = {
     "started": now_iso(),
@@ -463,6 +463,17 @@ class SipAccount:
             # respondemos 180 Ringing: la llamada sigue sonando (también en el móvil)
             # mientras el panel muestra el aviso. Atender/colgar con audio/vídeo = v0.4.
             await self._respond(start, headers, 180, "Ringing")
+            # Flujo "ver la placa" de MEET: si estamos llamando a la placa y esta
+            # nos DEVUELVE la llamada (entrante con vídeo), la auto-atendemos sin
+            # que el usuario valide (igual que hace la app MeetMe).
+            if (kind == "placa" and self.out
+                    and self.out.get("state") in self.ACTIVE_STATES
+                    and not self.out.get("incoming")):
+                log("info", f"[{self.name}] auto-atendiendo la llamada de vuelta "
+                            f"de {caller}")
+                ok, msg = await self.answer_incoming()
+                if not ok:
+                    log("warn", f"[{self.name}] auto-atender falló: {msg}")
             return
         if method in ("CANCEL", "BYE"):
             await self._respond(start, headers, 200, "OK")
@@ -818,7 +829,18 @@ class SipAccount:
         if not inc:
             return False, "no hay llamada entrante"
         if self.out and self.out.get("state") in self.ACTIVE_STATES:
-            return False, "ya hay una llamada en curso"
+            if self.out.get("incoming"):
+                return False, "ya hay una llamada en curso"
+            # Saliente en curso: al llamar a la placa, esta nos DEVUELVE la
+            # llamada (con vídeo). Colgamos la saliente y nos quedamos con la
+            # entrante, que es la que trae el vídeo (flujo "ver placa" de MEET).
+            log("info", f"[{self.name}] cuelgo la saliente y me quedo con la "
+                        f"llamada de vuelta de {inc['caller']}")
+            try:
+                await self.hangup()
+            except Exception:
+                pass
+            self.out = None
         aud, vid = self._rtp_sockets()
         answer = self._sdp_answer(aud.getsockname()[1], vid.getsockname()[1])
         await self._send(self._inc_build(200, "OK", answer))

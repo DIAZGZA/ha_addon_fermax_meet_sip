@@ -1,5 +1,9 @@
 # Cambios
 
+## 0.11.9 — Ver la placa: auto-atender la llamada de vuelta (con vídeo)
+- Al llamar a una placa para verla, MEET hace que la placa **te DEVUELVA la llamada** con audio+vídeo (esa llamada de vuelta es la que trae el vídeo). Ahora el add-on **auto-atiende** esa entrante de la placa cuando es respuesta a nuestra llamada (sin que el usuario tenga que validar), igual que la app MeetMe.
+- Arreglado **"Atender no hacía nada"**: cuando había una llamada saliente a la placa en curso, atender devolvía "ya hay una llamada en curso". Ahora, al atender (o auto-atender) la llamada de vuelta, se **cuelga la saliente** y se conserva la entrante (la del vídeo).
+
 ## 0.11.8 — Vídeo: STUN para que el relay lo envíe (causa raíz encontrada)
 - Capturando la app **MeetMe** real se vio que el relay de Fermax **solo empieza a enviar el vídeo** cuando recibe un **STUN Binding Request** desde el puerto de vídeo del cliente (un STUN "pelado" de 20 bytes, sin credenciales ICE). El audio ya nos llegaba porque enviamos RTP de audio (symmetric RTP), pero el vídeo, al ser de solo recepción, no tenía RTP nuestro que "latchara" el NAT → el relay no sabía a dónde mandarlo. Ahora el add-on envía ese **STUN** desde su socket de vídeo al puerto de vídeo del relay (seguido al principio y luego cada ~0,5 s), igual que hace el iPhone, para abrir el NAT y que el relay envíe el vídeo.
 
