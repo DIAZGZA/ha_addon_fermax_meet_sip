@@ -1,5 +1,8 @@
 # Cambios
 
+## 0.10.5 — El corte de llamada propio ya no se registra como "rechazada"
+- Cuando **cuelgas tú** (CANCEL/BYE), la placa responde `487 Request Terminated`. Antes el add-on lo registraba como `[WARN] llamada rechazada`, que inducía a error. Ahora, si el corte fue **local**, se registra como `[INFO] llamada colgada (local)`. Un rechazo real de la placa (p. ej. `486`/`603`) sigue saliendo como `[WARN] llamada rechazada`.
+
 ## 0.10.4 — Botón Abrir puerta en las placas
 - En la lista de **Contactos**, las **placas** vuelven a tener un botón **🚪 Abrir** junto a **CALL**, para abrir la puerta/cancela **directamente, sin tener que llamar** (envía `unlock_main`). Los usuarios/conserje siguen solo con CALL.
 

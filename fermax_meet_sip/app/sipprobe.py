@@ -1015,6 +1015,11 @@ class SipAccount:
             await self._start_media()
             self._update_outcall()
             return
+        if o.get("state") == "finalizado":
+            # 487 Request Terminated (u otro 4xx) que llega DESPUÉS de que
+            # colgásemos nosotros (CANCEL/BYE). No es un rechazo de la placa.
+            log("info", f"[{self.name}] llamada colgada (local): {start}")
+            return
         log("warn", f"[{self.name}] llamada rechazada: {start}")
         self._cleanup_out(f"fallo {code}")
 
