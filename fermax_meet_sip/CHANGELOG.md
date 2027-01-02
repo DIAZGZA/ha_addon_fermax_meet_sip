@@ -1,5 +1,10 @@
 # Cambios
 
+## 0.11.3 — Botón "Borrar log" + diagnóstico de media (vídeo)
+- **Botón "Borrar log"** en la tarjeta Log del panel (vacía el registro al instante).
+- Diagnóstico de media: el motor registra cada ~5 s cuántos paquetes RTP llegan de la placa (`media: rx audio=… vídeo=…`), para distinguir si el vídeo no llega (NAT/latching) o sí llega pero no se reproduce.
+- Keepalive de vídeo mejorado: paquetes más seguidos los primeros ~3 s y con secuencia/timestamp propios del vídeo, para que el relay (Asterisk, symmetric RTP) empiece a enviar el vídeo antes.
+
 ## 0.11.2 — Llamada saliente: Record-Route (arregla bucle 200 OK / BYE 404 / sin vídeo)
 - En las llamadas **salientes** (p. ej. llamar a la placa para ver su cámara) a través del nuevo servidor MeetMe, el add-on ahora **captura el `Record-Route`** de las respuestas y añade las cabeceras **`Route`** al **ACK** y al **BYE**. Sin esto, el SBC de Fermax no recibía el ACK → retransmitía el `200 OK` en bucle (se reinterpretaba como "CONTESTADA" una y otra vez), el `BYE` daba `404 Not here` y **no se abría el camino de media → no había vídeo**.
 - El `200 OK` se **re-ACKea** en cada retransmisión, pero ya **no se reprocesa** (evita "CONTESTADA" repetido y arranques de media duplicados).

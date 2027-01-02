@@ -50,7 +50,11 @@ class MediaSession:
         self.lv = None           # puerto local donde escucha ffmpeg (vídeo)
         self._seq = 0
         self._ts = 0
+        self._vseq = 0
+        self._vts = 0
         self._ssrc = 0x11AA22BB
+        self._rx_a = 0           # paquetes RTP de audio recibidos de la placa
+        self._rx_v = 0           # paquetes RTP de vídeo recibidos de la placa
         self._talk = bytearray()   # audio nuestro (µ-law 8k) pendiente de enviar
         self.talking = False
 
@@ -122,6 +126,10 @@ class MediaSession:
             return
         if not data or not self.fwd:
             return
+        if is_audio:
+            self._rx_a += 1
+        else:
+            self._rx_v += 1
         try:
             self.fwd.sendto(data, ("127.0.0.1", self.la if is_audio else self.lv))
         except Exception:
@@ -152,15 +160,24 @@ class MediaSession:
                 else:
                     payload = silence
                 hdr = struct.pack("!BBHII", 0x80, self.apt, self._seq, self._ts, self._ssrc)
+                # keepalive de vídeo: seguido los primeros ~3s (para latchar antes)
+                # y luego cada ~0,5s. Secuencia/timestamp propios del vídeo.
+                vka = self.relay_ip and self.vport and (
+                    (n < 150 and n % 5 == 0) or (n % 25 == 0))
                 try:
                     if self.relay_ip and self.aport:
                         self.aud.sendto(hdr + payload, (self.relay_ip, self.aport))
-                    if n % 25 == 0 and self.relay_ip and self.vport:
+                    if vka:
+                        self._vseq = (self._vseq + 1) & 0xFFFF
+                        self._vts = (self._vts + 3000) & 0xFFFFFFFF
                         vh = struct.pack("!BBHII", 0x80, self.vpt,
-                                         self._seq, self._ts, self._ssrc + 1)
+                                         self._vseq, self._vts, self._ssrc + 1)
                         self.vid.sendto(vh, (self.relay_ip, self.vport))
                 except Exception:
                     pass
+                if n % 250 == 0:   # cada ~5s: cuántos paquetes RTP llegan de la placa
+                    self.log("info",
+                             f"media: rx audio={self._rx_a} vídeo={self._rx_v}")
                 n += 1
                 await asyncio.sleep(0.02)
         except asyncio.CancelledError:

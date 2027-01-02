@@ -1287,7 +1287,7 @@ PANEL = """<!doctype html><html lang=es><head><meta charset=utf-8>
  <div class="card k-hide probe"><div class=hd><h3>Actividad MQTT</h3><span id=mqttconn class=b>—</span></div><div id=mqttlog><small>—</small></div></div>
  <div class="card probe"><div class=hd><h3>Llamadas recibidas (detalle)</h3><button class=cpy onclick="cp('calls',this)">Copiar</button></div><div id=calls><small>ninguna todavía</small></div></div>
  <div class="card probe"><div class=hd><h3>Nube (discovery)</h3><button class=cpy onclick="cp('disc',this)">Copiar</button></div><pre id=disc><small>—</small></pre></div>
- <div class="card probe"><div class=hd><h3>Log</h3><button class=cpy onclick="cp('log',this)">Copiar</button></div><pre id=log></pre></div>
+ <div class="card probe"><div class=hd><h3>Log</h3><button class=cpy onclick="cp('log',this)">Copiar</button> <button class=cpy onclick="clearlog(this)">Borrar</button></div><pre id=log></pre></div>
 </div>
 <script>
 function cp(id,btn){
@@ -1296,6 +1296,7 @@ function cp(id,btn){
  if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(done,function(){fb(t,done)})}else{fb(t,done)}
 }
 function fb(t,done){var a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();try{document.execCommand('copy')}catch(e){}document.body.removeChild(a);done()}
+async function clearlog(btn){try{await fetch('clearlog',{method:'POST'});document.getElementById('log').textContent='';var o=btn.textContent;btn.textContent='¡Borrado!';btn.classList.add('ok');setTimeout(function(){btn.textContent=o;btn.classList.remove('ok')},1200);}catch(e){}}
 function esc(s){return String(s==null?'':s).replace(/[&<>\"]/g,function(m){return{'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;'}[m]})}
 
 // ---- contactos (placas / usuarios) ----
@@ -1506,6 +1507,11 @@ async def start_panel():
 
     async def status(_):
         return web.json_response(STATE)
+
+    async def clearlog_route(_):
+        STATE["log"].clear()
+        log("info", "log borrado desde el panel")
+        return web.json_response({"ok": True})
 
     async def contacts(_):
         return web.json_response(STATE.get("contacts", []))
@@ -1743,6 +1749,7 @@ async def start_panel():
         log("warn", f"no se pudieron montar rutas estáticas: {e}")
     app.router.add_get("/", index)
     app.router.add_get("/status", status)
+    app.router.add_post("/clearlog", clearlog_route)
     app.router.add_get("/contacts", contacts)
     app.router.add_post("/open", open_door_route)
     app.router.add_post("/dismiss", dismiss)
